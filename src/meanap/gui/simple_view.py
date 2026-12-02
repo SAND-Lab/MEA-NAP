@@ -295,10 +295,15 @@ def _pick_folder(parent: QWidget, title: str, start: str, name_filter: str = "")
     The system folder pickers list folders only, which leaves no way to see
     that a folder holds the recordings until it is chosen. Qt's own dialog
     can list the files beside the folders: only those *name_filter* names,
-    with all files a choice away. ``""`` if cancelled.
+    with all files a choice away. Its sidebar does not list external drives
+    by itself, so :func:`~meanap.gui.drives.show_drives` adds them. ``""``
+    if cancelled.
     """
+    from meanap.gui.drives import show_drives
+
     dialog = QFileDialog(parent, title, start or str(Path.home()))
     dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
+    show_drives(dialog)
     dialog.setFileMode(QFileDialog.FileMode.Directory)
     dialog.setOption(QFileDialog.Option.ShowDirsOnly, False)
     if name_filter:
