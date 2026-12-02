@@ -53,7 +53,9 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           hdiutil create -size 32m -fs ExFAT -volname MEANAPTEST "$RUNNER_TEMP/drive.dmg"
-          hdiutil attach -nobrowse "$RUNNER_TEMP/drive.dmg"
+          # Not -nobrowse: that hides the volume from Finder, and Qt skips
+          # it too, as it does every system volume. A USB drive is browsable.
+          hdiutil attach "$RUNNER_TEMP/drive.dmg"
           test -d /Volumes/MEANAPTEST
           echo "MEANAP_EXPECT_DRIVE=/Volumes/MEANAPTEST" >> "$GITHUB_ENV"
 

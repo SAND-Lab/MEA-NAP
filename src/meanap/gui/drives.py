@@ -52,7 +52,9 @@ def is_user_volume(root: str, fs_type: str, platform: str = sys.platform) -> boo
     * **Windows**: every drive letter. The system drive is included as well,
       because data drives such as ``D:`` are often internal.
     * **macOS**: what is under ``/Volumes``. The startup disk is "Computer"
-      already, and ``/System/Volumes/*`` are parts of it.
+      already, and ``/System/Volumes/*`` are parts of it. Qt does not report
+      volumes hidden from Finder (``MNT_DONTBROWSE``) at all, which leaves
+      those out as well.
     * **Linux**: what is under ``/media``, ``/run/media`` or ``/mnt``, plus
       network shares mounted elsewhere outside the system folders. ``/`` is
       "Computer" already.
