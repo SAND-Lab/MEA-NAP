@@ -197,19 +197,22 @@ def test_step1_detects_planted_spikes(tmp_path):
 
 # ── A real export ─────────────────────────────────────────────────────────────
 
-#: A real MC_DataTool export and the .mat MEA_load_bin.m made of it on Windows;
-#: kept out of the repo (1.8 GB), so the test skips without them.
-REAL_RAW = Path(__file__).resolve().parent.parent / "local/raw-MCS/R260402CT13A_DIV250_base.raw"
+#: Real MC_DataTool exports, each beside the .mat MEA_load_bin.m made of it;
+#: kept out of the repo (local/ is ignored), so the test skips without them.
+REAL_DIR = Path(__file__).resolve().parent.parent / "local/raw-MCS"
+REAL_PAIRS = sorted(p for p in REAL_DIR.glob("*.raw")
+                    if p.with_suffix(".mat").exists()) if REAL_DIR.is_dir() else []
 
 
-@pytest.mark.skipif(not REAL_RAW.exists(), reason="real MC_DataTool export not present")
-def test_real_export_matches_matlab_conversion_up_to_its_offset():
+@pytest.mark.skipif(not REAL_PAIRS, reason="no real MC_DataTool export with its .mat")
+@pytest.mark.parametrize("raw", REAL_PAIRS, ids=lambda p: p.stem)
+def test_real_export_matches_matlab_conversion_up_to_its_offset(raw):
     import h5py
 
-    header = read_mcs_raw_header(REAL_RAW)
+    header = read_mcs_raw_header(raw)
     assert header.adc_zero == 32768 and header.signed     # signed, yet ADC zero 32768
-    dat, channels, fs = load_mcs_raw(REAL_RAW)
-    with h5py.File(REAL_RAW.with_suffix(".mat")) as f:
+    dat, channels, fs = load_mcs_raw(raw)
+    with h5py.File(raw.with_suffix(".mat")) as f:
         np.testing.assert_array_equal(channels, f["channels"][()].ravel())
         assert fs == float(f["fs"][()].ravel()[0])
         assert dat.shape == f["dat"].shape[::-1]
