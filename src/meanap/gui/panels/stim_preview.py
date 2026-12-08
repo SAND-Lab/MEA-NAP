@@ -321,7 +321,7 @@ class StimPreviewPanel(QWidget):
         path, _ = QFileDialog.getOpenFileName(
             self, "Select raw recording", self.start_dir,
             "Raw recordings (*.mat *.h5 *.raw);;MAT files (*.mat);;"
-            "MCS HDF5 files (*.h5);;Axion plates (*.raw);;All files (*)")
+            "MCS HDF5 files (*.h5);;Axion plates or MCS exports (*.raw);;All files (*)")
         if not path:
             return
         self._path.setText(path)

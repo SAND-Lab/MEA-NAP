@@ -12,6 +12,9 @@ anything to MATLAB before running the pipeline:
 * ``.raw.h5`` from a MaxWell Biosystems MaxOne/MaxTwo — the voltage of every
   routed electrode, in µV, via :mod:`meanap.pipeline.maxwell` (needs MaxWell's
   HDF5 compression plugin)
+* ``.raw`` either from an Axion plate (:mod:`meanap.pipeline.axion_raw`) or
+  exported by Multi Channel Systems' MC_DataTool (:mod:`meanap.pipeline.mcs_raw`,
+  reproducing ``MEA_load_bin.m``) — told apart by content
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from meanap.pipeline.axion_raw import (
     read_axion_metadata,
     split_well_suffix,
 )
+from meanap.pipeline.mcs_raw import count_mcs_raw_samples, is_mcs_raw, load_mcs_raw
 
 
 # ── Raw recording files ───────────────────────────────────────────────────────
@@ -89,7 +93,7 @@ def find_raw_file(raw_dir: str | Path, filename: str) -> RawSource | None:
     if split is not None:
         stem, well = split
         candidate = raw_dir / f"{stem}.raw"
-        if candidate.exists():
+        if candidate.exists() and is_axion_raw(candidate):
             return RawSource(candidate, well)
     return None
 
@@ -108,7 +112,8 @@ def load_raw_recording(path: str | Path, *, compact: bool = False
     """Load a raw MEA recording, dispatching on its actual format.
 
     Accepts a ``.mat`` (v7 or v7.3) holding ``dat``/``channels``/``fs``, a Multi
-    Channel Systems ``.h5``, a MaxWell ``.raw.h5``, or an Axion ``.raw`` —
+    Channel Systems ``.h5`` or MC_DataTool ``.raw``, a MaxWell ``.raw.h5``, or
+    an Axion ``.raw`` —
     dispatch is by file content, not extension, since recordings are sometimes
     renamed.
 
@@ -147,6 +152,9 @@ def load_raw_recording(path: str | Path, *, compact: bool = False
                 f"(available: {', '.join(meta.wells())})."
             )
         return load_axion_well(path, well, metadata=meta)
+
+    if is_mcs_raw(path):
+        return load_mcs_raw(path)
 
     try:
         f = h5py.File(path, "r")
@@ -554,12 +562,14 @@ def count_raw_samples(path: str | Path, n_channels: int) -> int:
 
     ``n_channels`` disambiguates the axis order: raw files are usually
     (n_samples, n_channels), but v7.3 ``.mat`` stores them transposed and MCS
-    always writes (n_channels, n_samples).
+    ``.h5`` always writes (n_channels, n_samples).
     """
     path = Path(path)
 
     if is_axion_raw(path):
         return read_axion_metadata(path).n_samples
+    if is_mcs_raw(path):
+        return count_mcs_raw_samples(path)
 
     try:
         f = h5py.File(path, "r")

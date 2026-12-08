@@ -118,6 +118,7 @@ extension:
 | Format | Equivalent MATLAB conversion | Verified against |
 |---|---|---|
 | Multi Channel Systems `.h5` | `matlab/Functions/convertMCSh5toMat.m` | the `.mat` that converter produces — traces bit-exact |
+| Multi Channel Systems `.raw` (MC_DataTool export) | `matlab/Functions/convertRawToMat/MEAbatchConvert.m` / `MEA_load_bin.m` | that converter's `.mat`, from a real 10-minute export — same channels and sampling rate, traces equal up to MATLAB's constant offset (below), identical spike times |
 | Axion `.raw` | `matlab/Functions/convertRawToMat/rawConvertFunc.m` | Axion's own `AxisFile` MATLAB toolbox — traces bit-exact |
 | `.mat` v7 and v7.3 | — | both read; MATLAB's own loaders |
 | MaxWell `.raw.h5` | none — Python only | SpikeInterface's `read_maxwell` — µV bit-exact, same electrode IDs and positions |
@@ -136,7 +137,13 @@ Two consequences worth knowing:
 - Units follow the source, as they do after conversion: µV for MCS and
   MaxWell, volts for Axion. Set **Potential difference unit** accordingly.
 
-MC_Rack `.raw` and `.mcd` still need the MATLAB File Conversion tab.
+- MATLAB's `MEA_load_bin.m` subtracts the header's `ADC zero` (32768) from
+  every MC_DataTool export, but a signed export, which its instructions ask
+  for, is already centred on zero. Its traces therefore sit at a constant
+  −32768 × µV/AD (about −2 mV); Python's are centred. Filtering removes the
+  offset, so spikes are the same.
+
+MCS `.mcd` files still need exporting, to `.h5` or to `.raw` with MC_DataTool.
 
 **A refractory period for the wavelet detectors.** In MATLAB, `refPeriod`
 applies only to the threshold detectors; the wavelet path (`bior1.5` and
