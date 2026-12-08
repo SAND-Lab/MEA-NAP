@@ -410,7 +410,7 @@ summary (`Axion64 · 12.5 kHz`):
 
 | What the files show | Layout |
 |---|---|
-| Multi Channel Systems `.h5` | MCS60 |
+| Multi Channel Systems `.h5`, or `.raw` from MC_DataTool | MCS60 |
 | Axion `.raw` | Axion64, or Axion16 at 16 electrodes per well |
 | MaxWell `.raw.h5` | FromFile (each recording routes its own electrodes) |
 | `.mat` with 16 / 59 or 60 channels | Axion16 / MCS60 (59 is the same array, ground left out) |
@@ -495,6 +495,7 @@ file, so nothing needs renaming:
 | Format | Notes |
 |---|---|
 | **Multi Channel Systems `.h5`** | Read directly, exactly as exported by Multi Channel DataManager. ADC counts are scaled to µV using each channel's `ConversionFactor`/`ADZero`/`Exponent`, the sampling rate comes from `Tick`, and the electrode number is the last part of the channel label (`Ref` becomes electrode 15) — the same arithmetic as `Functions/convertMCSh5toMat.m`, so results are identical to running on the converted `.mat`. |
+| **Multi Channel Systems `.raw`** | The binary export of MC_DataTool (File → Open Multiple → **bin** → **All**, with **Write header** ticked), read directly. Signed and unsigned 16-bit exports both work: which one a file is gets read from its samples, since the header's `ADC zero` is 32768 either way. Counts are scaled to µV by the header's `El = …µV/AD`, electrodes are numbered from the stream names (`El_47` → 47, `El_Ref` → 15), and streams that are not electrodes are left out. The same arithmetic as `MEA_load_bin.m`, except that MATLAB leaves signed exports offset by a constant −32768 × µV/AD (filtered traces and spikes are unaffected). |
 | **Axion `.raw`** | Read directly, as exported by AxIS. See [Axion plates](#axion-plates) below — one file holds every well. Samples are scaled to **volts** by the file's own `VoltageScale`, and electrodes are numbered `column * 10 + row`, matching `rawConvertFunc.m`. |
 | **MaxWell `.raw.h5`** | MaxOne (and MaxTwo, untested) recordings, read directly — every routed electrode becomes a channel. Needs MaxWell's HDF5 compression plugin; see [MaxWell recordings](#maxwell-recordings) below. Samples are in **µV**, and channels are named by **electrode number** (0–26399). Python only. |
 | **`.mat` (v7.3)** | HDF5-based MATLAB file holding `dat`, `channels`, `fs`. What the MEA-NAP converters write for recordings over 2 GB. |
@@ -505,8 +506,9 @@ not `TEST_DIV4.h5`) — the pipeline finds whichever format is present. If both 
 `.h5` and a `.mat` of the same name sit in the folder, the `.mat` is used, since
 it holds the same data and is faster to read.
 
-Multi Channel Systems `.mcd` and MC_Rack `.raw` still need converting to `.mat`
-first, using the MATLAB GUI's File Conversion tab.
+Multi Channel Systems `.mcd` files still need exporting first: to `.h5` with
+Multi Channel DataManager, or to `.raw` with MC_DataTool. An Axion `.raw` and an
+MCS `.raw` share the extension; the pipeline tells them apart by what is inside.
 
 (axion-plates)=
 #### Axion plates

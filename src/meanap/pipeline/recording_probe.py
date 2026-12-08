@@ -108,6 +108,12 @@ def probe_recording(path: str | Path) -> RecordingProbe:
         per_well = sum(1 for ch in meta.channels if ch.well == first)
         return RecordingProbe(path.stem, "axion", float(meta.sampling_frequency), per_well)
 
+    from meanap.pipeline.mcs_raw import is_mcs_raw, read_mcs_raw_header
+    if is_mcs_raw(path):
+        header = read_mcs_raw_header(path)
+        return RecordingProbe(path.stem, "mcs", header.fs,
+                              len(header.electrode_columns()[1]))
+
     if not h5py.is_hdf5(path):  # v7 .mat
         mat = sio.loadmat(path, variable_names=("fs", "channels"))
         return RecordingProbe(path.stem, "mat", float(np.asarray(mat["fs"]).ravel()[0]),
@@ -142,10 +148,11 @@ def channel_samples(path: str | Path) -> int | None:
 
     from meanap.pipeline.axion_raw import is_axion_raw
     from meanap.pipeline.io import count_raw_samples
+    from meanap.pipeline.mcs_raw import is_mcs_raw
 
     path = Path(path)
     try:
-        if not is_axion_raw(path) and not h5py.is_hdf5(path):
+        if not (is_axion_raw(path) or is_mcs_raw(path) or h5py.is_hdf5(path)):
             return None
         probe = probe_recording(path)
         return probe.n_channels * count_raw_samples(path, probe.n_channels)
