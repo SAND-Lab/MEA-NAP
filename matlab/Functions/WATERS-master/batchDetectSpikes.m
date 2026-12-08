@@ -125,15 +125,31 @@ end
 
 Params.numFilesForSpikeDetection = length(files);
 
+% uV in one unit of the data, for absolute thresholds (given in uV)
+uvPerDataUnit = 1;
+if isfield(Params, 'potentialDifferenceUnit')
+    switch Params.potentialDifferenceUnit
+        case 'V'
+            uvPerDataUnit = 1e6;
+        case 'mV'
+            uvPerDataUnit = 1e3;
+    end
+end
+
 thresholds = Params.thresholds;
 thrList = strcat( 'thr', thresholds);
 thrList = strrep(thrList, '.', 'p');
 
 % 2021-06-07: adding absolute thresholds 
+% Each value is a threshold in uV *below zero* (its sign is ignored, as spikes
+% are downward crossings), run as its own method: 20 or -20 gives 'absthr_20'
+% (the '-' becomes '_' below), as the Python pipeline names it. The uV are
+% converted to the data's own units (Params.potentialDifferenceUnit) when the
+% method runs, so the same value means the same voltage for MCS and Axion data.
 if isfield(Params, 'absThresholds')
     absThrList = {};
     for absIdx = 1:length(Params.absThresholds)
-        absThreshold = Params.absThresholds(absIdx);
+        absThreshold = -abs(Params.absThresholds(absIdx));
         absThresholdStr = strcat('absthr', num2str(absThreshold));
         absThresholdStr = strrep(absThresholdStr, '.', 'p');
         absThrList = [absThrList absThresholdStr];
@@ -283,7 +299,9 @@ for recording = 1:numel(files)
                     valid_wname = strrep(wname, '.', 'p');
                     actual_wname = strrep(wname, 'p', '.');
                     if contains(wname, '-')
-                        valid_wname = strrep(wname, '-', '_');
+                        % from valid_wname, not wname: 'absthr-12.5' must
+                        % become 'absthr_12p5', a valid field name
+                        valid_wname = strrep(valid_wname, '-', '_');
                     end
                     
                     spikeWaves = [];
@@ -295,6 +313,10 @@ for recording = 1:numel(files)
                         
                         if contains(wname, 'customAbs')
                             customAbsThr = customAbsThrPerChannel{channel}.(erase(wname, 'customAbs'));
+                        elseif startsWith(wname, 'absthr')
+                            % uV below zero, in the data's units
+                            customAbsThr = -abs(str2double(strrep(erase(wname, 'absthr'), 'p', '.'))) ...
+                                / uvPerDataUnit;
                         else
                             customAbsThr = nan;
                         end 

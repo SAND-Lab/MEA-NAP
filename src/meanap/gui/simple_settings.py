@@ -179,6 +179,8 @@ def summarise(key: str, p) -> str:
         parts = [", ".join(p.wname_list) or "no wavelets"]
         if p.thresholds:
             parts.append(f"thresholds {_nums(p.thresholds)}")
+        if p.abs_thresholds:
+            parts.append(f"absolute {_nums([abs(v) for v in p.abs_thresholds], ' µV')}")
         parts.append(f"active from {p.min_activity_level:g} Hz")
         return " · ".join(parts)
     if key == TAB_CONNECTIVITY:

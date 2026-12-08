@@ -81,6 +81,66 @@ def threshold_method_name(multiplier: float) -> str:
             else f"thr{multiplier}".replace(".", "p"))
 
 
+#: Prefix of an absolute-threshold method's name: ``absthr_20`` is a fixed
+#: threshold 20 µV below zero.
+ABS_THRESHOLD_PREFIX = "absthr_"
+
+#: µV in one unit of each "Potential difference unit" a recording can be in.
+UV_PER_UNIT = {"uV": 1.0, "mV": 1e3, "V": 1e6}
+
+
+def absolute_threshold_method_name(microvolts: float) -> str:
+    """What a detection at a fixed threshold *microvolts* below zero is called.
+
+    The sign of *microvolts* is ignored: spikes are downward crossings, so a
+    threshold is always below zero, and 20 and -20 both mean 20 µV below.
+    MATLAB names the method from the negative value it was given with ``-``
+    made ``_`` (``absthr_20``, ``absthr_12p5``), which is this.
+    """
+    magnitude = abs(float(microvolts))
+    text = f"{int(magnitude)}" if magnitude == int(magnitude) else f"{magnitude}"
+    return ABS_THRESHOLD_PREFIX + text.replace(".", "p")
+
+
+def absolute_threshold_microvolts(method: str) -> float | None:
+    """The µV below zero an ``absthr_…`` method detects at; None for any other."""
+    if not method.startswith(ABS_THRESHOLD_PREFIX):
+        return None
+    try:
+        return float(method[len(ABS_THRESHOLD_PREFIX):].replace("p", "."))
+    except ValueError:
+        return None
+
+
+def is_threshold_method(method: str) -> bool:
+    """True for a threshold detection, relative (``thr4``) or absolute (``absthr_20``)."""
+    return method.startswith("thr") or absolute_threshold_microvolts(method) is not None
+
+
+def parse_absolute_thresholds(text: str) -> list[float]:
+    """The µV magnitudes in a comma-separated field such as ``"20, 30.5"``.
+
+    Signs are dropped (see :func:`absolute_threshold_method_name`) and
+    repeats removed. Raises ValueError naming the first entry that is not a
+    number, or is zero, so a form can say what to fix.
+    """
+    values: list[float] = []
+    for part in text.replace(";", ",").split(","):
+        part = part.strip().replace("µV", "").replace("uV", "").strip()
+        if not part:
+            continue
+        try:
+            value = abs(float(part))
+        except ValueError:
+            raise ValueError(f"'{part}' is not a number") from None
+        if value == 0 or not np.isfinite(value):
+            raise ValueError(f"'{part}' would put the threshold at zero" if value == 0
+                             else f"'{part}' is not a usable threshold")
+        if value not in values:
+            values.append(value)
+    return values
+
+
 def trace_noise(trace: np.ndarray,
                 threshold_window: tuple[float, float] = (0.0, 1.0)) -> tuple[float, float]:
     """``(sigma, median)`` for a trace: the two numbers a threshold is built from.
@@ -861,6 +921,12 @@ class SpikeDetectionParams:
     """Parameters matching the MATLAB Params struct for spike detection."""
     fs: float = 12500.0
     thresholds: list[float] = field(default_factory=lambda: [4.0, 5.0])
+    #: Fixed thresholds, in µV below zero, each run as its own ``absthr_…``
+    #: method alongside the relative ones.
+    abs_thresholds_uv: list[float] = field(default_factory=list)
+    #: µV in one unit of the traces passed in (1 for µV, 1e6 for volts), to
+    #: put ``abs_thresholds_uv`` in the traces' own units.
+    uv_per_unit: float = 1.0
     wname_list: list[str] = field(default_factory=lambda: ["bior1.5"])
     cost_list: list[float] = field(default_factory=lambda: [-0.12])
     spikes_method: str = "bior1p5"
@@ -959,7 +1025,9 @@ def detect_spikes_recording(
 
     wname_list = [w for w in params.wname_list if w != "None"]
     thr_list = [threshold_method_name(t) for t in params.thresholds]
-    all_methods = wname_list + thr_list
+    abs_list = list(dict.fromkeys(absolute_threshold_method_name(t)
+                                  for t in params.abs_thresholds_uv))
+    all_methods = wname_list + thr_list + abs_list
 
     # Build the fixed wavelets once, before the channel loop, and fail here —
     # not once per electrode — on a name that is not one.
@@ -1018,6 +1086,17 @@ def detect_spikes_recording(
                 )
                 thr_struct[valid_name] = thr
 
+            elif wname in abs_list:
+                # A fixed line, the same on every electrode: µV below zero,
+                # in the traces' own units. Saved like a relative threshold's,
+                # in those units, so anything drawing thresholds draws it too.
+                level = -absolute_threshold_microvolts(wname) / params.uv_per_unit
+                frames, thr = detect_spikes_threshold(
+                    filtered, 0.0, params.ref_period_ms, fs,
+                    filter_flag=False, absolute_threshold=level,
+                )
+                thr_struct[valid_name] = thr
+
             else:
                 # Wavelet method
                 actual_wname = wavelet_name(wname)
@@ -1053,7 +1132,7 @@ def detect_spikes_recording(
             # by 5–6 % on busy electrodes, every extra one a re-detection of
             # the previous trough. Applied *after* alignment so the two
             # detections of one trough have already collapsed onto it.
-            if (not wname.startswith("thr")
+            if (not is_threshold_method(wname)
                     and params.wavelet_ref_period_ms is not None
                     and params.wavelet_ref_period_ms > 0
                     and len(aligned_frames) > 1):

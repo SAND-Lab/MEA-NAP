@@ -1604,6 +1604,14 @@ class MainWindow(QMainWindow):
                 "the earlier steps' output, but this run would create an empty output folder"
             )
 
+        abs_error = (self._spike_panel.abs_thresholds_error()
+                     if params.start_analysis_step == 1 and params.detect_spikes
+                     and params.spike_source == "detect" else None)
+        if abs_error and not missing:
+            QMessageBox.warning(self, "Spike detection settings", abs_error)
+            self._tabs.setCurrentIndex(self._tab_index(TAB_SPIKE))
+            return
+
         if missing:
             QMessageBox.warning(
                 self, "Missing paths",

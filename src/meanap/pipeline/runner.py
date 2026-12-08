@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 import shutil
 import time
 from pathlib import Path
@@ -915,6 +916,60 @@ def _channel_progress(progress: RunProgress, recording: str):
     return report
 
 
+def _absolute_thresholds(params: Params) -> tuple[list[float], float]:
+    """``(µV below zero, µV per unit of the traces)`` for step 1's absolute thresholds.
+
+    Checked before any recording is loaded, so a threshold of zero or a unit
+    the detector cannot convert stops the run rather than being found out
+    after an hour of detection.
+    """
+    from meanap.pipeline.spike_detection import UV_PER_UNIT
+
+    values = [abs(float(v)) for v in params.abs_thresholds]
+    if any(v == 0 or not math.isfinite(v) for v in values):
+        raise ValueError(f"Absolute thresholds must be non-zero numbers of µV; got "
+                         f"{params.abs_thresholds}")
+    unit = params.potential_difference_unit
+    if values and unit not in UV_PER_UNIT:
+        raise ValueError(f"Absolute thresholds are in µV, but the potential difference "
+                         f"unit '{unit}' is not one of {', '.join(UV_PER_UNIT)}")
+    return list(dict.fromkeys(values)), UV_PER_UNIT.get(unit, 1.0)
+
+
+def _absolute_threshold_warnings(result, abs_thresholds_uv: list[float], params: Params,
+                                 duration_s: float) -> list[str]:
+    """What an absolute threshold's results say about its units, if anything.
+
+    The threshold is µV converted by **Potential difference unit**, so a unit
+    that does not match the recording puts the line a million times too far
+    off: no spike anywhere, or every sample a spike. Either is said, since
+    neither looks like an error otherwise.
+    """
+    from meanap.pipeline.spike_detection import absolute_threshold_method_name
+
+    warnings = []
+    unit = params.potential_difference_unit
+    channels = result.spike_times.values()
+    # A spike at every refractory period, give or take alignment.
+    ceiling = 0.5 * duration_s / max(params.ref_period * 1e-3, 1.0 / result.fs)
+    for uv in abs_thresholds_uv:
+        method = absolute_threshold_method_name(uv)
+        counts = [len(ch.get(method, ())) for ch in channels if method in ch]
+        if not counts:
+            continue
+        if max(counts) == 0:
+            warnings.append(
+                f"{method}: no spikes on any electrode at {uv:g} µV below zero. "
+                f"If the recording is not in {unit}, set Potential difference unit "
+                f"to match it.")
+        elif min(counts) >= ceiling:
+            warnings.append(
+                f"{method}: a spike nearly every refractory period on every electrode, "
+                f"so {uv:g} µV is inside the noise. If the recording is not in "
+                f"{unit}, set Potential difference unit to match it.")
+    return warnings
+
+
 def _run_step1_spike_detection(
     params: Params,
     recordings: list[RecordingInfo],
@@ -940,6 +995,7 @@ def _run_step1_spike_detection(
 
     spike_dir = output_root / "1_SpikeDetection" / "1A_SpikeDetectedData"
     cost_list = params.cost_list if isinstance(params.cost_list, list) else [params.cost_list]
+    abs_thresholds_uv, uv_per_unit = _absolute_thresholds(params)
 
     # Recordings arrive with the next one already being fetched when the source
     # is remote, and each is released once its spike times are written — so a
@@ -1043,6 +1099,8 @@ def _run_step1_spike_detection(
         detect_params = SpikeDetectionParams(
             fs=fs,
             thresholds=params.thresholds,
+            abs_thresholds_uv=abs_thresholds_uv,
+            uv_per_unit=uv_per_unit,
             wname_list=params.wname_list,
             cost_list=cost_list,
             filter_low_pass=params.filter_low_pass,
@@ -1069,7 +1127,8 @@ def _run_step1_spike_detection(
                     f"{', '.join(map(str, unplaced[:10]))}"
                     + (" …" if len(unplaced) > 10 else ""))
         log(f"  [{rec.filename}] detecting spikes ({len(channels)} channels)…")
-        log.debug(f"      thresholds {params.thresholds}, wavelets "
+        log.debug(f"      thresholds {params.thresholds}, absolute "
+                  f"{abs_thresholds_uv} µV, wavelets "
                   f"{params.wname_list}, costs {cost_list}, "
                   f"band {params.filter_low_pass}-{params.filter_high_pass} Hz, "
                   f"refractory {params.ref_period} ms, "
@@ -1083,6 +1142,9 @@ def _run_step1_spike_detection(
         if params.stimulation_mode and params.stim_drop_artifact_spikes:
             result = _drop_stim_artifacts(params, rec, dat, channels, fs, result, log)
         log.detail_lines(_describe_spikes(result, dat.shape[0] / fs))
+        for warning in _absolute_threshold_warnings(result, abs_thresholds_uv, params,
+                                                    dat.shape[0] / fs):
+            log(f"  ! [{rec.filename}] {warning}")
 
         out_path = spike_dir / f"{rec.filename}_spikes.npz"
         save_spike_times_npz(
