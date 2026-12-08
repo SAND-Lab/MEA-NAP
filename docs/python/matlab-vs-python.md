@@ -145,6 +145,17 @@ Two consequences worth knowing:
 
 MCS `.mcd` files still need exporting, to `.h5` or to `.raw` with MC_DataTool.
 
+**Absolute spike thresholds** (`absThresholds` / `abs_thresholds`) run in both
+pipelines as extra methods named `absthr_<µV>`, each value a line that many µV
+below zero, converted to the data's units by the potential difference unit. In
+MATLAB they once took the value as given in the data's own units, so a positive
+number flagged nearly every sample and the same number meant volts for Axion
+data; and a negative decimal (−12.5) gave an invalid field name and stopped
+detection. Both now work as above. On a synthetic recording in volts the two
+pipelines find the same `absthr_…` spikes on every electrode, each two samples
+later in MATLAB than in Python, the same constant offset their `thr…` spikes
+show.
+
 **A refractory period for the wavelet detectors.** In MATLAB, `refPeriod`
 applies only to the threshold detectors; the wavelet path (`bior1.5` and
 friends) has never had one beyond the CWT's internal 0.1 ms. The transform

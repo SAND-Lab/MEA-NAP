@@ -22,7 +22,10 @@ from meanap.gui.panels.paths import PathRow
 from meanap.gui.tooltip import set_tooltip
 from meanap.gui.widgets import show_auto_or_value
 from meanap.params import Params
-from meanap.pipeline.spike_detection import WAVELETS, threshold_method_name
+from meanap.pipeline.spike_detection import (
+    WAVELETS, absolute_threshold_method_name, parse_absolute_thresholds,
+    threshold_method_name,
+)
 from meanap.pipeline.spike_sorting import (
     SUPPORTED_SORTERS, installed_sorters, sorting_available,
 )
@@ -136,15 +139,21 @@ class SpikeDetectionPanel(QWidget):
         self.thresholds = QLineEdit("3, 4, 5")
         self.thresholds.setPlaceholderText("e.g. 3, 4, 5")
         self.abs_thresholds = QLineEdit()
-        self.abs_thresholds.setPlaceholderText("Leave blank to use relative thresholds")
+        self.abs_thresholds.setPlaceholderText("Optional, e.g. 20, 30")
+        # What the field will detect, or what is wrong with it: each value is
+        # its own method, and the names are what Spike method for analysis
+        # lists, so seeing them here is what ties the two together.
+        self.abs_thresholds_hint = QLabel()
+        self.abs_thresholds_hint.setWordWrap(True)
+        self.abs_thresholds_hint.setStyleSheet("color: palette(mid); font-size: 11px;")
 
         form.addRow("Relative thresholds (MAD multiplier below median)", self.thresholds)
-
-        # Absolute thresholds override the relative ones, so showing both side
-        # by side reads as "fill in either", which is not what it means.
-        absolute = AdvancedSection()
-        absolute.form().addRow("Absolute thresholds (µV)", self.abs_thresholds)
-        form.addRow(absolute)
+        # Run alongside the relative thresholds, not instead of them: each is
+        # one more method in the spike file.
+        form.addRow("Absolute thresholds (µV below zero)", self.abs_thresholds)
+        form.addRow("", self.abs_thresholds_hint)
+        self.abs_thresholds.textChanged.connect(lambda _text: self._show_abs_thresholds())
+        self._show_abs_thresholds()
 
         # ── Active electrodes ─────────────────────────────────────────────────
         # A second view of the Connectivity tab's field, kept in step by
@@ -200,6 +209,7 @@ class SpikeDetectionPanel(QWidget):
         self.spikes_method.addItem("bior1p5", "bior1p5")
         self.wname_list.itemSelectionChanged.connect(self._refresh_spike_methods)
         self.thresholds.textChanged.connect(lambda _text: self._refresh_spike_methods())
+        self.abs_thresholds.textChanged.connect(lambda _text: self._refresh_spike_methods())
         self._refresh_spike_methods("bior1p5")
 
         form2.addRow("Wavelet methods", self.wname_list)
@@ -597,7 +607,42 @@ class SpikeDetectionPanel(QWidget):
                 thresholds.append(threshold_method_name(float(part)))
             except ValueError:
                 continue
-        return list(dict.fromkeys(wavelets + thresholds))
+        try:
+            absolute = [absolute_threshold_method_name(v)
+                        for v in parse_absolute_thresholds(self.abs_thresholds.text())]
+        except ValueError:
+            absolute = []
+        return list(dict.fromkeys(wavelets + thresholds + absolute))
+
+    def abs_thresholds_error(self) -> str | None:
+        """What is wrong with the absolute thresholds as typed, or None."""
+        try:
+            parse_absolute_thresholds(self.abs_thresholds.text())
+        except ValueError as exc:
+            return f"Absolute thresholds: {exc}. Enter µV below zero, separated by commas."
+        return None
+
+    def _show_abs_thresholds(self) -> None:
+        """Say which methods the absolute thresholds make, or why they can't."""
+        text = self.abs_thresholds.text()
+        try:
+            values = parse_absolute_thresholds(text)
+        except ValueError as exc:
+            self.abs_thresholds_hint.setStyleSheet("color: #dc2626; font-size: 11px;")
+            self.abs_thresholds_hint.setText(
+                f"{exc}. Enter µV below zero, separated by commas.")
+            return
+        self.abs_thresholds_hint.setStyleSheet("color: palette(mid); font-size: 11px;")
+        if not values:
+            self.abs_thresholds_hint.setText(
+                "Fixed lines, the same on every electrode, run alongside the "
+                "relative thresholds. Separate several with commas.")
+            return
+        names = ", ".join(absolute_threshold_method_name(v) for v in values)
+        lines = ", ".join(f"−{v:g} µV" for v in values)
+        self.abs_thresholds_hint.setText(
+            f"Detects at {lines}, saved as {names}. Converted to the recording's "
+            f"units by Potential difference unit (Data tab).")
 
     def _refresh_spike_methods(self, keep: str | None = None) -> None:
         """Offer the methods step 1 will detect. *keep* (else the current
@@ -647,7 +692,7 @@ class SpikeDetectionPanel(QWidget):
         self.keep_sorter_output.setChecked(params.keep_sorter_output)
         self.run_spike_check.setChecked(params.run_spike_check_on_prev_spike_data)
         self.thresholds.setText(", ".join(str(t) for t in params.thresholds))
-        self.abs_thresholds.setText(", ".join(str(t) for t in params.abs_thresholds))
+        self.abs_thresholds.setText(", ".join(f"{abs(t):g}" for t in params.abs_thresholds))
         self.cost_list.setValue(params.cost_list)
         self.filter_low_pass.setValue(params.filter_low_pass)
         self.filter_high_pass.setValue(params.filter_high_pass)
@@ -706,8 +751,16 @@ class SpikeDetectionPanel(QWidget):
         raw = self.thresholds.text().strip()
         params.thresholds = [float(x) for x in raw.split(",") if x.strip()]
 
-        raw_abs = self.abs_thresholds.text().strip()
-        params.abs_thresholds = [float(x) for x in raw_abs.split(",") if x.strip()]
+        # Saving never fails on a half-typed field (settings are collected for
+        # far more than running); the valid entries are kept, and Run refuses
+        # to start while abs_thresholds_error() says something is wrong.
+        params.abs_thresholds = []
+        for part in self.abs_thresholds.text().replace(";", ",").split(","):
+            try:
+                params.abs_thresholds += [v for v in parse_absolute_thresholds(part)
+                                          if v not in params.abs_thresholds]
+            except ValueError:
+                continue
 
         params.wname_list = [self.wname_list.item(i).text()
                              for i in range(self.wname_list.count())

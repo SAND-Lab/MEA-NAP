@@ -156,9 +156,13 @@ if startsWith(wname, 'thr')
         posPeakThrMultiplier);
 
 elseif startsWith(wname, 'absthr')
-    absThreshold = strrep(wname, 'p', '.');
-    absThreshold = strrep(absThreshold, 'absthr', '');
-    absThreshold = str2double(absThreshold);
+    % batchDetectSpikes passes the threshold already in the data's units;
+    % called without one, it is read from the name, as uV below zero
+    if isnan(absThreshold)
+        absThreshold = strrep(wname, 'p', '.');
+        absThreshold = strrep(absThreshold, 'absthr', '');
+        absThreshold = -abs(str2double(absThreshold));
+    end
     [spikeTrain, ~, ~] = detectSpikesThreshold(trace, 0, refPeriod, fs, 0, absThreshold, threshold_calculation_window);
     spikeTimes = find(spikeTrain == 1);
     threshold = absThreshold;

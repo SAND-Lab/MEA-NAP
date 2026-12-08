@@ -72,7 +72,7 @@ from meanap.pipeline.io import (
 )
 from meanap.pipeline.spike_detection import (
     SpikeDetectionParams, bandpass_filter, detect_spikes_recording,
-    WAVELETS, threshold_method_name,
+    UV_PER_UNIT, WAVELETS, threshold_method_name,
 )
 
 __all__ = ["UNLABELLED_METHOD", "SpikeViewerWindow", "SweepPoint",
@@ -2012,6 +2012,10 @@ class SpikeViewerWindow(QDialog):
         #: rather than silently plotting one channel's spikes on another's trace.
         self._spike_channels: np.ndarray | None = None
         self._wavelet_ref_period_ms: float | None = SpikeDetectionParams().wavelet_ref_period_ms
+        # Carried from the run's settings, like the wavelet refractory period:
+        # no control here, but a detection tried here runs them as the run will.
+        self._abs_thresholds_uv: list[float] = []
+        self._uv_per_unit = 1.0
         #: For a spike-*sorted* file: the raw-trace column each node (unit)
         #: was sorted from, and its unit ID. None for a detected file, whose
         #: nodes *are* trace columns.
@@ -2824,6 +2828,8 @@ class SpikeViewerWindow(QDialog):
         # Not a control here — the run's setting is carried through so a
         # detection tried in this window matches what the pipeline will do.
         self._wavelet_ref_period_ms = params.wavelet_ref_period_ms
+        self._abs_thresholds_uv = [abs(float(v)) for v in params.abs_thresholds if v]
+        self._uv_per_unit = UV_PER_UNIT.get(params.potential_difference_unit, 1.0)
 
         self._nb_min_spikes.setValue(int(params.min_spike_network_burst))
         self._nb_min_channels.setValue(int(params.min_channel_network_burst))
@@ -3079,6 +3085,8 @@ class SpikeViewerWindow(QDialog):
         return SpikeDetectionParams(
             fs=self._fs,
             thresholds=_numbers(self._thresholds.text()),
+            abs_thresholds_uv=list(self._abs_thresholds_uv),
+            uv_per_unit=self._uv_per_unit,
             wname_list=wavelets,
             cost_list=[self._cost.value()],
             filter_low_pass=self._filter_low.value(),
@@ -3092,7 +3100,7 @@ class SpikeViewerWindow(QDialog):
         if self._dat is None:
             return
         params = self._detection_params(thresholds_only=thresholds_only)
-        if not params.thresholds and not params.wname_list:
+        if not params.thresholds and not params.wname_list and not params.abs_thresholds_uv:
             self._status.setText("Choose at least one threshold or wavelet "
                                  "to detect with.")
             return
@@ -3102,7 +3110,8 @@ class SpikeViewerWindow(QDialog):
         # that runs by itself when a recording opens should not tick three
         # methods over a trace nobody has looked at yet.
         self._announce_new_methods = not automatic
-        methods = ", ".join(f"{t:g} MAD" for t in params.thresholds)
+        methods = ", ".join([f"{t:g} MAD" for t in params.thresholds]
+                            + [f"{t:g} µV" for t in params.abs_thresholds_uv])
         if params.wname_list:
             methods = ", ".join(filter(None, (methods, ", ".join(params.wname_list))))
         self._run(_DetectWorker(self._dat, self._raw_channels, self._fs,
