@@ -53,9 +53,10 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from meanap.catnap.node_ids import read_network_nodes
 from meanap.stats.comparisons import fdr_correct
 from meanap.stats.dataset import (
-    _ACTIVITY_NODE, _NETWORK_NODE, _read_first, _resolve_root, derive_culture_ids,
+    _ACTIVITY_NODE, _read_first, _resolve_root, derive_culture_ids,
     metric_labels,
 )
 
@@ -167,7 +168,8 @@ def load_cell_table(source, *, marker: str = "Mecp2") -> CellTable | None:
         if calls is None or calls.empty:
             return None
         act = _read_first(root, _ACTIVITY_NODE)
-        net = _read_first(root, _NETWORK_NODE)
+        # Real cell ids, not the row counter CAT-NAP wrote before 1.36.1.
+        net = read_network_nodes(root)
         tracked = _read_first(root, _TRACKED)
     finally:
         if bundle is not None:

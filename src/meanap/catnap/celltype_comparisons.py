@@ -37,6 +37,7 @@ from typing import Callable, Iterable
 import numpy as np
 import pandas as pd
 
+from meanap.catnap.node_ids import real_channels
 from meanap.catnap.tracking.development import (
     ACTIVITY_CSV, CELLTYPE_PREFIX, NETWORK_CSV, TRACKED_METRICS_CSV, FileNameIndex,
     read_final_calls,
@@ -263,6 +264,8 @@ def _plot_cell_type_comparisons(run: Path, out: Path, *, label_folders, group_sp
     net = (pd.read_csv(run / NETWORK_CSV, dtype={"FileName": str, "Lag": str,
                                                  "ActivityType": str})
            if (run / NETWORK_CSV).is_file() else pd.DataFrame())
+    # Real cell ids, not the row counter CAT-NAP wrote before 1.36.1.
+    net = real_channels(net, act)
     # every measure lists the same cells, so the first is enough to label them
     first = act if "ActivityType" not in act else act[act["ActivityType"] == act["ActivityType"].iloc[0]]
     channels = {f: g["Channel"].to_numpy() for f, g in first.groupby("FileName", sort=False)}

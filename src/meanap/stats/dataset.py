@@ -402,7 +402,11 @@ def load_dataset(
             act = _read_first(root, _ACTIVITY_REC) if include_activity else None
             join_on = ["FileName"]
         elif level == "node":
-            net = _read_first(root, _NETWORK_NODE)
+            # CAT-NAP before 1.36.1 wrote a row counter as Channel; this
+            # rebuilds the cell id so the activity join pairs the right cells.
+            from meanap.catnap.node_ids import read_network_nodes
+
+            net = read_network_nodes(root)
             act = _read_first(root, _ACTIVITY_NODE) if include_activity else None
             join_on = ["FileName", "Channel"]
         else:
