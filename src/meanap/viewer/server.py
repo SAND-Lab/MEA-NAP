@@ -53,7 +53,7 @@ from meanap.pipeline.render import (
     activity_figure_variants,
     available_sorting_check_figures, available_stim_check_figures,
     available_edge_check_lags, render_edge_check_figure,
-    available_subnetwork_figures, celltype_network_group, render_subnetwork_figure,
+    available_subnetwork_figures, celltype_network_group, recording_markers, render_subnetwork_figure,
     available_group_families, available_lag_series, available_stats_figures,
     available_stats_lags, cached_comparison_figure, cached_stats_figure,
     cached_figure, cached_lag_series_figure, comparison_axes, gallery, load_context,
@@ -541,6 +541,9 @@ class ViewerService:
                                    self.ctx, name, lag)]
                     for lag in lags
                 },
+                # The markers with cell-type figures here, for the viewers'
+                # recording filter. Empty for a run without cell-type calls.
+                "markers": recording_markers(self.ctx, name, lags),
             })
         return {
             "source": self.source.name,

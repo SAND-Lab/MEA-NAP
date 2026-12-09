@@ -74,6 +74,7 @@ __all__ = [
     "render_celltype_network_figure",
     "SUBNETWORK_FIGURES",
     "available_subnetwork_figures",
+    "recording_markers",
     "render_subnetwork_figure",
     "render_subnetwork_figure_set",
     "available_group_families",
@@ -1964,6 +1965,18 @@ def parse_celltype_figure_name(ctx: RenderContext, recording: str, lag: int,
     return None
 
 
+def recording_markers(ctx: RenderContext, recording: str, lags) -> list[str]:
+    """The markers this recording has cell-type figures for, at any of *lags*.
+
+    The same rule as the figures themselves (:func:`_marker_labels`), so a
+    viewer filtering on it lists exactly the recordings that offer them.
+    """
+    found: set[str] = set()
+    for lag in lags:
+        found.update(_marker_labels(ctx, recording, lag))
+    return sorted(found)
+
+
 def celltype_network_group(name: str) -> str | None:
     """The heading a cell-type network figure sorts under, e.g. ``"Mecp2+ network"``;
     ``None`` for any other sub-network figure. For viewers grouping the list."""
@@ -2114,6 +2127,18 @@ def _marker_labels(ctx: RenderContext, recording: str, lag: int) -> dict:
     Only markers with at least :data:`meanap.stats.subnetworks.MIN_CELLS`
     cells of each state in this network, the same rule the 5H analysis uses.
     """
+    # Kept per context, like the calls it is read from: the manifest asks
+    # twice per recording and lag, and each figure asks again.
+    cache = getattr(ctx, "_marker_labels_cache", None)
+    if cache is None:
+        cache = {}
+        object.__setattr__(ctx, "_marker_labels_cache", cache)
+    if (recording, lag) not in cache:
+        cache[recording, lag] = _read_marker_labels(ctx, recording, lag)
+    return cache[recording, lag]
+
+
+def _read_marker_labels(ctx: RenderContext, recording: str, lag: int) -> dict:
     from meanap.stats.subnetworks import MIN_CELLS, _PREFIX, _states as marker_states
 
     calls = _cell_type_calls(ctx)
@@ -2137,24 +2162,6 @@ def _marker_labels(ctx: RenderContext, recording: str, lag: int) -> dict:
         if positive.sum() >= MIN_CELLS and (labelled & ~positive).sum() >= MIN_CELLS:
             out[marker] = (labelled, positive)
     return out
-
-
-def _marker_recording_stats(ctx: RenderContext, recording: str, lag: int,
-                            marker: str) -> dict:
-    """This recording's 5H z-scores, if step 5 ran on the run (or beside the bundle)."""
-    import pandas as pd
-
-    from meanap.stats.run import OUTPUT_DIRNAME
-
-    for root in (ctx.root / OUTPUT_DIRNAME,):
-        path = root / f"{lag}mslag" / "subnetwork_recordings.csv"
-        if path.exists():
-            t = pd.read_csv(path, usecols=["FileName", "Marker", "Statistic", "Z"])
-            t = t[(t["FileName"] == recording) & (t["Marker"] == marker)]
-            z = dict(zip(t["Statistic"], t["Z"]))
-            return {k: z.get(k) for k in ("segregation", "segregation_distadj")
-                    if k in z}
-    return {}
 
 
 def render_subnetwork_figure(
@@ -2250,8 +2257,7 @@ def _render_marker_figure(ctx: RenderContext, recording: str, lag: int, figure: 
         written = snp.plot_marker_subnetworks(
             metrics["adjMsub"], np.asarray(state.coords)[active], positive, labelled,
             out_path, marker=marker, title=f"{recording}  {lag} ms lag",
-            background=background,
-            stats=_marker_recording_stats(ctx, recording, lag, marker))
+            background=background)
     if written is None:
         raise ValueError(f"'{figure}' has too few labelled cells to draw for "
                          f"{recording} at {lag} ms lag.")

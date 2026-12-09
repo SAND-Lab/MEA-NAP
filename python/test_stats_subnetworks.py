@@ -150,8 +150,7 @@ def test_marker_figure_draws_and_refuses_too_few_cells(tmp_path):
     labelled[:3] = False
     positive = rng.random(n) < 0.5
     out = plot_marker_subnetworks(w, coords, positive, labelled,
-                                  tmp_path / "fig.png", marker="Mecp2",
-                                  stats={"segregation": 0.4})
+                                  tmp_path / "fig.png", marker="Mecp2")
     assert out is not None and out.exists() and out.stat().st_size > 10_000
     # One positive cell: no sub-network to draw.
     few = np.zeros(n, bool)
@@ -209,3 +208,13 @@ def test_normalised_pc_is_added_only_when_asked_for():
                       with_pc.loc[("PCmean", "+"), "Observed"]
                       - with_pc.loc[("PCmean", "-"), "Observed"])
     assert pc_norm_cost(20, 20) == 840
+
+
+def test_recording_markers_are_those_with_figures_at_any_lag(monkeypatch):
+    from meanap.pipeline import render
+
+    by_lag = {10: {"PV": None}, 25: {"PV": None, "Mecp2": None}, 50: {}}
+    monkeypatch.setattr(render, "_marker_labels", lambda ctx, rec, lag: by_lag[lag])
+    assert render.recording_markers(None, "rec", [10, 25, 50]) == ["Mecp2", "PV"]
+    assert render.recording_markers(None, "rec", [50]) == []
+    assert render.recording_markers(None, "rec", []) == []

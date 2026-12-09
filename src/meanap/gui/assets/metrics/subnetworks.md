@@ -11,7 +11,7 @@ A cell type's sub-network is its cells and the connections among them, cut out o
 ## What it measures
 
 - **Network coloured by cell type** and **each cell type's subnetwork**: the run's own cell-type groups, drawn on the cells' positions.
-- **marker+ and marker- sub-networks**: for one marker of the run's cell-type calls, the strongest 5% of connections among the labelled cells, split into + to +, - to - and + to - pairs. The second row ranks pairs by how much stronger they are than each pair's two cells' overall strength and distance predict, which is what the segregation score measures. Each panel's title gives the share of that block's pairs drawn, against the 5% expected if type did not matter.
+- **marker+ and marker- sub-networks**: for one marker of the run's cell-type calls, the strongest 5% of connections among the labelled cells, split into + to +, - to - and + to - pairs. The second row ranks pairs by how much stronger they are than each pair's two cells' overall strength and distance predict, which is what the segregation score measures. Each column is headed by a drawing of the kind of pair it shows. Its panels give the share of that kind of pair that was drawn, as a multiple of the share of all pairs drawn: if type did not matter every kind would sit near 1×. The last column shows whether the recording is segregated: its segregation score as a line against the same score under 1000 shuffles of the labels (grey), with the z-score and p-value.
 - **marker+ network** and **marker- network**: the per-recording network figures again, drawn on that type's sub-network alone, with its metrics computed for it.
 
 ## Reading the values

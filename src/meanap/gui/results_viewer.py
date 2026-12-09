@@ -1054,6 +1054,12 @@ class ResultsViewer(QWidget):
         self.rec_group.setToolTip("Show one group (genotype, condition) only.")
         self.rec_div = QComboBox()
         self.rec_div.setToolTip("Show one age only.")
+        self.rec_types = QComboBox()
+        self.rec_types.setToolTip(
+            "Show only recordings with cell-type figures: any marker, or one. "
+            "A marker counts where the network has enough cells of each state "
+            "to draw its sub-networks.")
+        self.rec_types.currentIndexChanged.connect(lambda _i: self._fill_recordings())
         self.rec_by = QComboBox()
         self.rec_by.setToolTip("List the recordings under a heading per group, per DIV, or both.")
         for key, text in ((None, "No headings"), ("group", "Under group"),
@@ -1082,6 +1088,7 @@ class ResultsViewer(QWidget):
         rec_box.addLayout(rec_title)
         rec_box.addLayout(filter_row)
         rec_box.addLayout(choose_row)
+        rec_box.addWidget(self.rec_types)
         rec_box.addWidget(self.recordings, 1)
         # Long names are shortened in the middle, where they differ least.
         self.recordings.setTextElideMode(Qt.TextElideMode.ElideMiddle)
@@ -1367,6 +1374,22 @@ class ResultsViewer(QWidget):
                 combo.addItem(value if combo is self.rec_group else f"DIV {value}", value)
             combo.setVisible(len(values) > 1)
             combo.blockSignals(False)
+        # Cell types: every recording, those with any marker, or with one.
+        # Hidden for a run with no cell-type figures at all.
+        counts: dict[str, int] = {}
+        for r in recs:
+            for marker in r.get("markers") or []:
+                counts[marker] = counts.get(marker, 0) + 1
+        typed = sum(1 for r in recs if r.get("markers"))
+        self.rec_types.blockSignals(True)
+        self.rec_types.clear()
+        self.rec_types.addItem(f"All recordings ({len(recs)})", None)
+        if typed:
+            self.rec_types.addItem(f"With cell types ({typed})", "")
+            for marker in sorted(counts):
+                self.rec_types.addItem(f"With {marker} ({counts[marker]})", marker)
+        self.rec_types.setVisible(bool(typed))
+        self.rec_types.blockSignals(False)
         self.rec_search.blockSignals(True)
         self.rec_search.clear()
         self.rec_search.blockSignals(False)
@@ -1557,8 +1580,12 @@ class ResultsViewer(QWidget):
         recs = self._manifest.get("recordings", [])
         text = self.rec_search.text().strip().lower()
         group, div = self.rec_group.currentData(), self.rec_div.currentData()
+        # None: every recording; "": any marker; otherwise that marker
+        marker = self.rec_types.currentData()
         keep = [i for i, rec in enumerate(recs)
                 if (not text or text in rec["name"].lower())
+                and (marker is None or (marker in (rec.get("markers") or [])
+                                        if marker else bool(rec.get("markers"))))
                 and (group is None or str(rec.get("group") or "") == group)
                 and (div is None or (rec.get("div") is not None
                                      and f"{float(rec['div']):g}" == div))]
@@ -1627,8 +1654,11 @@ class ResultsViewer(QWidget):
             no_spikes = bool(quality) and quality["n_spiking"] == 0
             if no_spikes:
                 detail.insert(0, "⚠ no spikes")
+            markers = rec.get("markers") or []
             item = QListWidgetItem(rec["name"] + ("\n" + " · ".join(map(str, detail))
-                                                  if detail else ""))
+                                                  if detail else "")
+                                   + ("\nCell types: " + ", ".join(markers)
+                                      if markers else ""))
             item.setData(_RECORDING_ROLE, index)
             tips = []
             if quality:
@@ -1664,12 +1694,14 @@ class ResultsViewer(QWidget):
             return False
         index = names.index(name)
         if index not in self._listed():
-            for widget in (self.rec_search, self.rec_group, self.rec_div):
+            filters = (self.rec_search, self.rec_group, self.rec_div, self.rec_types)
+            for widget in filters:
                 widget.blockSignals(True)
             self.rec_search.clear()
             self.rec_group.setCurrentIndex(0)
             self.rec_div.setCurrentIndex(0)
-            for widget in (self.rec_search, self.rec_group, self.rec_div):
+            self.rec_types.setCurrentIndex(0)
+            for widget in filters:
                 widget.blockSignals(False)
         self._fill_recordings(select=index, notify=notify)
         return True

@@ -216,16 +216,17 @@ def edge_mix(w: np.ndarray, x: np.ndarray, coords: np.ndarray | None = None,
     return out
 
 
-def recording_statistics(
+def shuffle_null(
     w: np.ndarray, positive: np.ndarray, coords: np.ndarray | None = None, *,
     n_permutations: int = 500, rng: np.random.Generator | None = None,
-) -> pd.DataFrame:
-    """Every statistic for one recording and marker, with its shuffle null.
+) -> tuple[dict[str, float], dict[str, np.ndarray]]:
+    """Each statistic as observed, and under *n_permutations* label shuffles.
 
-    *w* is the weighted adjacency among the labelled cells, *positive* their
-    marker state, scored against *n_permutations* label shuffles. Returns one
-    row per statistic: ``Observed``, ``NullMean``, ``NullSD``, ``Z`` and a
-    two-sided ``P``.
+    *w* is the weighted adjacency among the labelled cells and *positive*
+    their marker state. Returns ``(observed, null)`` keyed by statistic, the
+    null holding one value per shuffle. A shuffle keeps how many cells are
+    ``+``, so it asks what the statistic would be if which cells carry the
+    marker had nothing to do with how they connect.
     """
     rng = rng if rng is not None else np.random.default_rng(0)
     w = np.nan_to_num(np.asarray(w, dtype=float), nan=0.0)
@@ -241,21 +242,40 @@ def recording_statistics(
                         axis=1)
     null = {k: np.asarray(v, dtype=float)
             for k, v in edge_mix(w, shuffles, coords, _cache=cache).items()}
+    return observed, null
 
+
+def null_summary(observed: float, null: np.ndarray) -> dict:
+    """``NullMean``, ``NullSD``, ``Z`` and a two-sided ``P`` for one statistic."""
+    values = null[np.isfinite(null)]
+    mean = float(values.mean()) if values.size else np.nan
+    sd = float(values.std(ddof=1)) if values.size > 1 else np.nan
+    z = (observed - mean) / sd if sd and np.isfinite(sd) and sd > 0 else np.nan
+    extreme = np.abs(values - mean) >= abs(observed - mean) - 1e-12
+    return {"NullMean": mean, "NullSD": sd, "Z": z,
+            "P": (int(extreme.sum()) + 1) / (values.size + 1),
+            "NPermutations": int(values.size)}
+
+
+def recording_statistics(
+    w: np.ndarray, positive: np.ndarray, coords: np.ndarray | None = None, *,
+    n_permutations: int = 500, rng: np.random.Generator | None = None,
+) -> pd.DataFrame:
+    """Every statistic for one recording and marker, with its shuffle null.
+
+    *w* is the weighted adjacency among the labelled cells, *positive* their
+    marker state, scored against *n_permutations* label shuffles. Returns one
+    row per statistic: ``Observed``, ``NullMean``, ``NullSD``, ``Z`` and a
+    two-sided ``P``.
+    """
+    observed, null = shuffle_null(w, positive, coords,
+                                  n_permutations=n_permutations, rng=rng)
     rows = []
     for key in STATISTICS:
         if key not in observed or key not in null:
             continue
-        values = null[key][np.isfinite(null[key])]
-        obs = observed[key]
-        mean = float(values.mean()) if values.size else np.nan
-        sd = float(values.std(ddof=1)) if values.size > 1 else np.nan
-        z = (obs - mean) / sd if sd and np.isfinite(sd) and sd > 0 else np.nan
-        extreme = np.abs(values - mean) >= abs(obs - mean) - 1e-12
-        rows.append({"Statistic": key, "Observed": obs, "NullMean": mean,
-                     "NullSD": sd, "Z": z,
-                     "P": (int(extreme.sum()) + 1) / (values.size + 1),
-                     "NPermutations": int(values.size)})
+        rows.append({"Statistic": key, "Observed": observed[key],
+                     **null_summary(observed[key], null[key])})
     return pd.DataFrame(rows)
 
 
