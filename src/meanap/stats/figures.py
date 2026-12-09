@@ -50,6 +50,7 @@ FIGURE_GROUPS: tuple[tuple[str, str, str], ...] = (
     ("density", "Topology at matched density", "5E"),
     ("measures", "Measure of activity", "5F"),
     ("celltype", "Cell type: mosaic", "5G"),
+    ("subnetwork", "Cell type: sub-networks", "5H"),
 )
 
 
@@ -126,6 +127,10 @@ class StatsResults:
     #: cells of the heterozygous cultures against each other and against the
     #: reference genotypes.
     mosaic: object = None
+    #: Connections within and between cell types, and each type's own
+    #: sub-network, against label shuffles
+    #: (:class:`meanap.stats.subnetworks.SubnetworkResults`).
+    subnetworks: object = None
     #: How many metrics the trajectory figure draws. Carried on the results
     #: rather than passed to every call, because the figure catalogue has to
     #: know whether that figure exists at all before anyone asks to draw it.
@@ -439,6 +444,46 @@ _PROSE: dict[str, tuple[str, str]] = {
         "cultures. The mosaic group's two classes share its colour; marker- is "
         "dashed with open markers.",
     ),
+    "subnetwork_summary": (
+        "Same-type preference (segregation), against shuffled labels",
+        "For each marker, whether cells connect preferentially to their own "
+        "type: segregation (within-type minus between-type weight) beyond each "
+        "cell's overall strength, also corrected for distance and uncorrected, "
+        "and the within- and between-type weights behind it. Each statistic is "
+        "a z-score against shuffling the labels among the same cells, averaged "
+        "over recordings with a random intercept per culture; error bars are "
+        "95% CIs, stars FDR-corrected across statistics. Whether one type's own "
+        "network is special is 5H4.",
+    ),
+    "subnetwork_by_age": (
+        "Segregation across age",
+        "The three segregation scores (strength-corrected, also "
+        "distance-corrected, uncorrected) per recording across age, with each "
+        "group's mean and 95% CI. Zero is what shuffled labels give.",
+    ),
+    "subnetwork_blocks": (
+        "Connection weight within and between cell types",
+        "Mean connection weight between two cells of the same type and between "
+        "cells of different types, per group across age, in the network's own "
+        "units: the raw values behind the segregation z-scores.",
+    ),
+    "subnetwork_metric_z": (
+        "{marker}+ and {marker}- networks: metrics against same-size cell sets",
+        "The step-4 network metrics recomputed on the {marker}+ cells' own "
+        "network and the {marker}- cells' (each type's cells and the connections "
+        "among them), and on the difference between the two. Each recording's "
+        "value is a z against the same labels shuffled among the same cells, "
+        "which keeps both group sizes, so a type's network stands out only if "
+        "it differs by more than its size alone predicts. Mean z per group, "
+        "pooled over age, with a random intercept per culture.",
+    ),
+    "subnetwork_metric_values": (
+        "{marker}+ and {marker}- networks: metrics across age",
+        "The same metrics' raw values on the {marker}+ and {marker}- networks, "
+        "per group across age, each metric's two panels on one y-axis. These "
+        "move with how many cells each type has as well as with how they are "
+        "wired; 5H4 is the size-matched comparison.",
+    ),
 }
 
 #: ``key -> filename stem``. Separate from :data:`_PROSE` because the effect
@@ -488,12 +533,22 @@ _FILENAMES: dict[str, str] = {
     "mosaic_by_age": "5G6_mosaic_cell_autonomy_by_age",
     "mosaic_decoding": "5G7_mosaic_decoding",
     "mosaic_trajectories": "5G8_mosaic_trajectories",
+    "subnetwork_summary": "5H1_subnetwork_summary",
+    "subnetwork_by_age": "5H2_subnetwork_by_age",
+    "subnetwork_blocks": "5H3_subnetwork_blocks",
 }
 
 #: Filename stems for the effect heatmaps: the pooled mixed model first, then
 #: one per age.
 _EFFECTS_POOLED_STEM = "5A1_effects_mixed-model"
 _EFFECTS_PER_AGE_STEM = "5A2_effects_group-at-age-{age}"
+
+#: Figures drawn once per cell-type marker: ``key -> filename stem``, the
+#: marker appended. The figure's key is ``<key>_<marker>``.
+_PER_MARKER: dict[str, str] = {
+    "subnetwork_metric_z": "5H4_subnetwork_metrics_vs_size",
+    "subnetwork_metric_values": "5H5_subnetwork_metrics_by_age",
+}
 
 #: Which analysis each figure belongs to, for grouping in a UI.
 _GROUPS: dict[str, str] = {
@@ -535,6 +590,11 @@ _GROUPS: dict[str, str] = {
     "mosaic_by_age": "celltype",
     "mosaic_decoding": "celltype",
     "mosaic_trajectories": "celltype",
+    "subnetwork_summary": "subnetwork",
+    "subnetwork_by_age": "subnetwork",
+    "subnetwork_blocks": "subnetwork",
+    "subnetwork_metric_z": "subnetwork",
+    "subnetwork_metric_values": "subnetwork",
 }
 
 _EFFECTS_POOLED = (
@@ -686,7 +746,35 @@ def stats_figures(results: StatsResults) -> list[StatsFigure]:
                 out.append(_fixed("mosaic_decoding"))
             if not mosaic.trajectories.empty:
                 out.append(_fixed("mosaic_trajectories"))
+
+    subnet = results.subnetworks
+    if subnet is not None and subnet.ran:
+        if not subnet.effects.empty:
+            out.append(_fixed("subnetwork_summary"))
+        out.append(_fixed("subnetwork_by_age"))
+        out.append(_fixed("subnetwork_blocks"))
+        from meanap.stats.subnetwork_plots import suite_markers
+
+        for key, table in (("subnetwork_metric_z", "suite_effects"),
+                           ("subnetwork_metric_values", "suite")):
+            for marker in suite_markers(subnet, table):
+                out.append(_per_marker(key, marker))
     return out
+
+
+def _per_marker(key: str, marker: str) -> StatsFigure:
+    label, caption = _PROSE[key]
+    return StatsFigure(key=f"{key}_{marker}", label=label.format(marker=marker),
+                       group=_GROUPS[key], filename=f"{_PER_MARKER[key]}_{marker}",
+                       caption=caption.format(marker=marker))
+
+
+def _split_marker(key: str) -> tuple[str, str] | None:
+    """``(figure key, marker)`` for a per-marker figure's key, else ``None``."""
+    for base in _PER_MARKER:
+        if key.startswith(base + "_"):
+            return base, key[len(base) + 1:]
+    return None
 
 
 def report_patterns() -> list[tuple[str, str, str]]:
@@ -705,6 +793,9 @@ def report_patterns() -> list[tuple[str, str, str]]:
     for key, stem in _FILENAMES.items():
         label, caption = _PROSE[key]
         out.append((rf"^{stem}{ext}", label, caption))
+    for key, stem in _PER_MARKER.items():
+        label, caption = _PROSE[key]
+        out.append((rf"^{stem}_(?P<marker>[^.]+){ext}", label, caption))
     return out
 
 
@@ -750,6 +841,14 @@ _MOSAIC_DRAW = {
     "mosaic_decoding": "plot_mosaic_decoding",
     "mosaic_trajectories": "plot_mosaic_trajectories",
 }
+#: Sub-network figure key -> drawing function in
+#: :mod:`meanap.stats.subnetwork_plots`. All three colour by group.
+_SUBNETWORK_DRAW = {
+    "subnetwork_summary": "plot_subnetwork_summary",
+    "subnetwork_by_age": "plot_subnetwork_by_age",
+    "subnetwork_blocks": "plot_subnetwork_blocks",
+}
+
 #: The ones that colour by group and so take the run's colour scheme.
 _MOSAIC_SCHEMED = frozenset({"celltype_inventory", "cell_autonomy",
                              "mosaic_ko_scores", "mosaic_trajectories"})
@@ -866,6 +965,19 @@ def _draw_stats_figure(
     if key == "metric_values":
         return plots.plot_metric_values(results.control_values, out_path,
                                         scheme=scheme)
+    if key in _SUBNETWORK_DRAW:
+        from meanap.stats import subnetwork_plots
+
+        return getattr(subnetwork_plots, _SUBNETWORK_DRAW[key])(
+            results.subnetworks, out_path, scheme=scheme)
+    per_marker = _split_marker(key)
+    if per_marker is not None:
+        from meanap.stats import subnetwork_plots
+
+        base, marker = per_marker
+        draw = {"subnetwork_metric_z": subnetwork_plots.plot_subnetwork_metric_z,
+                "subnetwork_metric_values": subnetwork_plots.plot_subnetwork_metric_values}
+        return draw[base](results.subnetworks, out_path, marker=marker, scheme=scheme)
     if key in _MOSAIC_DRAW:
         from meanap.stats import celltype_plots
 
@@ -960,7 +1072,27 @@ def load_results(folder: Path | str, dataset: StatsDataset, *, lag=None,
     if reg_scores is not None:
         results.regression = _load_regression(folder, reg_scores, dataset, lag)
     results.mosaic = _load_mosaic(folder)
+    results.subnetworks = _load_subnetworks(folder, dataset)
     return results
+
+
+def _load_subnetworks(folder: Path, dataset: StatsDataset):
+    """The sub-network analysis, read back from its CSVs; ``None`` if it never ran."""
+    from meanap.stats.subnetworks import STATISTICS, SubnetworkResults
+
+    recordings = _read(folder, SubnetworkResults.FILES["recordings"])
+    if recordings is None:
+        return None
+    res = SubnetworkResults(
+        recordings=recordings,
+        effects=_frame(folder, SubnetworkResults.FILES["effects"]),
+        suite=_frame(folder, SubnetworkResults.SUITE_FILES["suite"]),
+        suite_effects=_frame(folder, SubnetworkResults.SUITE_FILES["suite_effects"]))
+    res.markers = list(pd.unique(recordings["Marker"]))
+    res.group_order = [str(g) for g in pd.unique(dataset.table[dataset.group_col].dropna())]
+    # Statistic keys a later version renamed would otherwise draw as blanks.
+    res.recordings = recordings[recordings["Statistic"].isin(STATISTICS)]
+    return res
 
 
 def _load_mosaic(folder: Path):

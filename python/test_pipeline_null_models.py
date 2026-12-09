@@ -110,6 +110,48 @@ def test_participation_coef_norm(sub: np.ndarray) -> bool:
     return all(checks.values())
 
 
+def test_compiled_assignment_matches_numpy(sub: np.ndarray) -> bool:
+    """The compiled weight-assignment passes must build exactly the null the
+    NumPy loop builds: same draws, same arithmetic, same tie order."""
+    from meanap.pipeline import null_models
+
+    print("\n[4] compiled weight assignment — bit-identical to the NumPy loop")
+    rng = np.random.default_rng(0)
+
+    def random_net(n, density, signed=False):
+        w = rng.random((n, n)) * (rng.random((n, n)) < density)
+        if signed:
+            w *= np.where(rng.random((n, n)) < 0.3, -1, 1)
+        w = np.triu(w, 1)
+        return w + w.T
+
+    tied = np.round(random_net(50, 0.8) * 4) / 4        # many equal weights
+    nets = {
+        "real 59-node network": sub,
+        "complete (no rewiring)": random_net(60, 1.01),
+        "sparse": random_net(80, 0.2),
+        "signed": random_net(60, 0.5, signed=True),
+        "tied weights": tied,
+        "tiny": random_net(5, 1.01),
+    }
+    checks = {}
+    try:
+        for name, w in nets.items():
+            same = True
+            for seed in range(3):
+                null_models._COMPILED_ASSIGNMENT = False
+                a = null_model_und_sign(w, rng=np.random.default_rng(seed))
+                null_models._COMPILED_ASSIGNMENT = True
+                b = null_model_und_sign(w, rng=np.random.default_rng(seed))
+                same &= np.array_equal(a, b)
+            checks[f"identical on {name}"] = bool(same)
+    finally:
+        null_models._COMPILED_ASSIGNMENT = True
+    for name, ok in checks.items():
+        print(f"    {'✓' if ok else '✗'} {name}")
+    return all(checks.values())
+
+
 def main() -> None:
     print("=" * 70)
     print("MEA-NAP Python  ▸  Null Models / Normalized PC Structural Tests")
@@ -121,13 +163,15 @@ def main() -> None:
     ok1 = test_randmio_und_signed(sub)
     ok2 = test_null_model_und_sign(sub)
     ok3 = test_participation_coef_norm(sub)
+    ok4 = test_compiled_assignment_matches_numpy(sub)
 
     print(f"\n{'=' * 70}")
-    if ok1 and ok2 and ok3:
+    if ok1 and ok2 and ok3 and ok4:
         print("  → All structural checks passed")
     else:
         print("  → Some checks FAILED — see above")
     print(f"{'=' * 70}")
+    sys.exit(0 if ok1 and ok2 and ok3 and ok4 else 1)
 
 
 if __name__ == "__main__":

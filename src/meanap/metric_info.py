@@ -232,6 +232,24 @@ def _activity_figure(name: str) -> dict[str, str]:
     return {}
 
 
+#: Step-5 figure key (or key prefix, for the per-marker ones) -> card.
+_STATS_CARDS = {
+    "subnetwork_summary": "segregation",
+    "subnetwork_by_age": "segregation",
+    "subnetwork_blocks": "segregation",
+    "subnetwork_metric_": "subnetworks",
+}
+
+
+def _stats_figure(key: str) -> dict[str, str]:
+    """The card a step-5 figure's ⓘ opens. Only the figures with a card of
+    their own; the rest carry their caption alone."""
+    for prefix, card in _STATS_CARDS.items():
+        if key == prefix or (prefix.endswith("_") and key.startswith(prefix)):
+            return {"title": card}
+    return {}
+
+
 def metrics_for(request: dict | None) -> dict[str, str]:
     """Which card each part of a viewer figure is about, by role.
 
@@ -266,6 +284,18 @@ def metrics_for(request: dict | None) -> dict[str, str]:
             roles = {"title": key}
     elif kind == "stim":
         roles = _network_figure(name) if "NetworkPlot" in name else {}
+    elif kind == "subnetwork":
+        # The 4A figures on one type's network are about what they were
+        # about on the whole one; the rest about the sub-networks themselves.
+        from meanap.pipeline.render import CELLTYPE_FIGURE_PREFIX
+
+        if name.startswith(CELLTYPE_FIGURE_PREFIX) and "__" in name:
+            roles = _network_figure(name.split("__", 1)[1])
+            roles.setdefault("title", "subnetworks")
+        else:
+            roles = {"title": "subnetworks"}
+    elif kind == "stats":
+        roles = _stats_figure(str(request.get("key", "")))
     out: dict[str, str] = {}
     for role, key in roles.items():
         card = lookup(key)

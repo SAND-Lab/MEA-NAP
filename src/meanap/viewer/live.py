@@ -24,7 +24,7 @@ __all__ = ["Live", "live_figure", "KINDS", "GROUP_KINDS"]
 
 #: The per-recording figure families, in the order a reader meets them...
 KINDS = ("activity", "network", "spike_check", "sorting_check", "edge_check", "stim",
-         "stim_check")
+         "stim_check", "subnetwork")
 #: ...and the ones that span recordings.
 GROUP_KINDS = ("comparison", "lag_series", "stats")
 
@@ -88,6 +88,9 @@ def live_figure(service, kind: str, recording: str | None = None, name: str | No
                     ctx, recording, int(lag), out_dir)
             elif kind == "stim":
                 path = render.render_stim_figure(ctx, recording, name, out_dir)
+            elif kind == "subnetwork":
+                path = render.render_subnetwork_figure(
+                    ctx, recording, int(lag), name, out_dir)
             elif kind == "stim_check":
                 path = render.render_stim_check_figure(ctx, recording, name, out_dir)
             elif kind == "comparison":

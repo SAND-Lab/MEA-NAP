@@ -265,14 +265,21 @@ def export_jobs(ctx, dest: Path, *, fmt: str = "png") -> list[ExportJob]:
                     add(NETWORK, spec.label, name, f"{name} {lag}ms {base} ({variant})",
                         lambda n=name, l=lag, b=base, v=variant, d=net_dir:
                             R.render_figure(ctx, n, l, b, d, fmt=fmt, variant=v))
-            subnetworks = R.available_subnetwork_figures(ctx, name, lag)
+            # Not the 4A figures redrawn per cell type: dozens a recording,
+            # each needing its network's metrics computed. The viewer draws
+            # those when asked.
+            subnetworks = [s for s in R.available_subnetwork_figures(ctx, name, lag)
+                           if not s.name.startswith(R.CELLTYPE_FIGURE_PREFIX)]
             for spec in subnetworks:
                 add(SUBNETWORKS, spec.label, name, f"{name} {lag}ms {spec.name}",
                     lambda n=name, l=lag, s=spec.name, d=lag_dir / "cellTypeSubnetworks":
                         R.render_subnetwork_figure(ctx, n, l, s, d, fmt=fmt))
-            if subnetworks:
+            if any(not spec.name.startswith(R.MARKER_FIGURE_PREFIX)
+                   for spec in subnetworks):
                 # The whole 4A set again, once per cell type. Recomputed rather
-                # than reassembled — see render_subnetwork_figure_set.
+                # than reassembled — see render_subnetwork_figure_set. Only for
+                # groups the run itself resolved: the per-marker figures of a
+                # run labelled afterwards have no such set.
                 add(SUBNETWORKS, "Network figures for each cell type", name,
                     f"{name} {lag}ms per-subnetwork figure set",
                     lambda n=name, l=lag, d=net_dir:

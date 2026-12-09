@@ -841,9 +841,19 @@ function fillSubnetworks() {
     box.innerHTML = '<div class="sub">Not produced by this run.</div>';
     return;
   }
+  let heading = null;
   for (const f of figs) {
+    // The 4A figures on each cell type's own network come under a heading.
+    if (f.group && f.group !== heading) {
+      heading = f.group;
+      const h = document.createElement("div");
+      h.className = "sub";
+      h.textContent = heading;
+      box.appendChild(h);
+    }
     const b = document.createElement("button");
-    b.textContent = f.label;
+    b.textContent = f.group && f.label.startsWith(f.group + ": ")
+      ? f.label.slice(f.group.length + 2) : f.label;
     b.dataset.subnetwork = f.name;
     b.addEventListener("click", () => {
       VIEW.kind = "subnetwork"; VIEW.rec = rec.name; VIEW.name = f.name;

@@ -248,6 +248,168 @@ def _draw_null_plan(w: np.ndarray, bin_swaps: int, wei_freq: float,
     return _NullPlan(rewire, seed, choices)
 
 
+def _assign_weights_core(p, ei, ej, wv, s, draws, offsets, sign, w0):  # pragma: no cover - jitted
+    """The weight-assignment passes of :func:`_null_from_plan`, compiled.
+
+    Same arithmetic, in the same order, as the NumPy loop there, so the null
+    is bit-identical. That loop runs ~m/10 passes and in each re-ranks all m
+    remaining edges by their strength product: O(m^2) in all, ~15 s per null
+    on a fully connected 460-cell network (m ~ 105k), with the GIL held.
+
+    Here the remaining edges are kept sorted instead. A pass changes the
+    strength product only of edges touching the <= 2*batch nodes it gave
+    weight to, so only those are re-sorted and merged back; the rest keep
+    their order. Ties sort by edge index, as the NumPy loop's stable argsort
+    over the in-order remaining edges sorts them.
+
+    ``p`` is the n x n strength-product matrix (updated in place), ``ei < ej``
+    the edges in their original order, ``wv`` the sorted weights, ``s`` the
+    node strengths (updated in place); pass k uses the ranks
+    ``draws[offsets[k]:offsets[k+1]]``. Writes ``sign * weight`` into ``w0``.
+    """
+    n = p.shape[0]
+    m = wv.shape[0]
+    n_pass = offsets.shape[0] - 1
+    wv = wv.copy()
+
+    # node -> incident edges
+    deg = np.zeros(n + 1, np.int64)
+    for e in range(m):
+        deg[ei[e] + 1] += 1
+        deg[ej[e] + 1] += 1
+    start = np.cumsum(deg)
+    fill = start[:n].copy()
+    inc = np.empty(2 * m, np.int64)
+    for e in range(m):
+        inc[fill[ei[e]]] = e
+        fill[ei[e]] += 1
+        inc[fill[ej[e]]] = e
+        fill[ej[e]] += 1
+
+    pe = np.empty(m)
+    for e in range(m):          # p.flat[n*j + i] is p[j, i]
+        pe[e] = p[ej[e], ei[e]]
+    order = np.argsort(pe, kind="mergesort")    # by (value, edge)
+    value = pe[order]       # pe in that order, so the merge reads it in sequence
+    spare = np.empty(m, np.int64)
+    spare_value = np.empty(m)
+    alive = np.ones(m, np.bool_)
+    moved = np.zeros(m, np.bool_)
+    changed = np.empty(m, np.int64)
+    gone_w = np.zeros(m, np.bool_)
+    wa_accum = np.zeros(n)
+    f = np.ones(n)
+    max_batch = 1
+    for k in range(n_pass):
+        max_batch = max(max_batch, offsets[k + 1] - offsets[k])
+    picked = np.empty(max_batch, np.int64)
+
+    for k in range(n_pass):
+        r = draws[offsets[k]:offsets[k + 1]]
+        batch = r.shape[0]
+        for t in range(batch):
+            picked[t] = order[r[t]]
+        for t in range(batch):
+            e = picked[t]
+            w0[ei[e], ej[e]] = sign * wv[r[t]]
+        for t in range(batch):
+            e = picked[t]
+            wa = wv[r[t]]
+            wa_accum[ei[e]] += wa
+            wa_accum[ej[e]] += wa
+        for a in range(n):
+            if wa_accum[a] != 0:
+                f[a] = 1.0 - (wa_accum[a] / s[a] if s[a] != 0 else 1.0)
+        for a in range(n):
+            if wa_accum[a] != 0:
+                for b in range(n):
+                    p[a, b] *= f[a]
+        for b in range(n):
+            if wa_accum[b] != 0:
+                for a in range(n):
+                    p[a, b] *= f[b]
+
+        for t in range(batch):
+            alive[picked[t]] = False
+            moved[picked[t]] = True
+        # Edges whose strength product just changed leave the order and go
+        # back in where their new value belongs.
+        nc = 0
+        for a in range(n):
+            if wa_accum[a] != 0:
+                for q in range(start[a], start[a + 1]):
+                    e = inc[q]
+                    if alive[e] and not moved[e]:
+                        moved[e] = True
+                        changed[nc] = e
+                        nc += 1
+        for a in range(n):
+            if wa_accum[a] != 0:
+                s[a] -= wa_accum[a]
+                wa_accum[a] = 0.0
+        ch = changed[:nc]
+        cv = np.empty(nc)
+        for c in range(nc):
+            e = ch[c]
+            pe[e] = p[ej[e], ei[e]]
+            cv[c] = pe[e]
+        by = np.argsort(cv)
+        ch = ch[by]
+        # equal values go in edge order (quicksort leaves them in any order)
+        c = 0
+        while c < nc:
+            d = c + 1
+            while d < nc and pe[ch[d]] == pe[ch[c]]:
+                d += 1
+            if d - c > 1:
+                ch[c:d] = np.sort(ch[c:d])
+            c = d
+
+        out = 0
+        c = 0
+        for q in range(m):
+            e = order[q]
+            if moved[e]:
+                continue
+            v = value[q]
+            while c < nc and (pe[ch[c]] < v or (pe[ch[c]] == v and ch[c] < e)):
+                spare[out] = ch[c]
+                spare_value[out] = pe[ch[c]]
+                out += 1
+                c += 1
+            spare[out] = e
+            spare_value[out] = v
+            out += 1
+        while c < nc:
+            spare[out] = ch[c]
+            spare_value[out] = pe[ch[c]]
+            out += 1
+            c += 1
+        order, spare = spare, order
+        value, spare_value = spare_value, value
+        for c in range(nc):
+            moved[ch[c]] = False
+        for t in range(batch):
+            moved[picked[t]] = False
+
+        for t in range(batch):
+            gone_w[r[t]] = True
+        kept = 0
+        for q in range(m):
+            if not gone_w[q]:
+                wv[kept] = wv[q]
+                kept += 1
+            gone_w[q] = False
+        m = kept
+
+
+if _HAVE_NUMBA:
+    _assign_weights_core = njit(cache=True, nogil=True)(_assign_weights_core)
+
+# Off only to check the compiled passes against the NumPy loop they replace.
+_COMPILED_ASSIGNMENT = True
+
+
 def _null_from_plan(w: np.ndarray, bin_swaps: int, wei_freq: float,
                     plan: _NullPlan | None, rng: np.random.Generator | None = None) -> np.ndarray:
     """Build the null model, taking random numbers from ``plan`` or, with no
@@ -288,6 +450,14 @@ def _null_from_plan(w: np.ndarray, bin_swaps: int, wei_freq: float,
         lij = n * j_idx + i_idx
 
         p = np.outer(s, s)
+        if plan is not None and _HAVE_NUMBA and _COMPILED_ASSIGNMENT and wv.shape[0] > 0:
+            chosen = plan.choices[planned]
+            offsets = np.zeros(len(chosen) + 1, np.int64)
+            offsets[1:] = np.cumsum([c.shape[0] for c in chosen])
+            _assign_weights_core(p, iu.astype(np.int64), ju.astype(np.int64), wv,
+                                 s.astype(float), np.concatenate(chosen).astype(np.int64),
+                                 offsets, float(sign), w0)
+            continue
         draws = iter(plan.choices[planned]) if plan is not None else None
 
         # ``i_idx``/``j_idx``/``lij``/``wv`` are kept as arrays rather than

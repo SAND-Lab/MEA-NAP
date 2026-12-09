@@ -68,6 +68,10 @@ __all__ = [
     "figure_variants",
     "activity_figure_variants",
     "pick_scale",
+    "MARKER_FIGURE_PREFIX",
+    "CELLTYPE_FIGURE_PREFIX",
+    "celltype_network_group",
+    "render_celltype_network_figure",
     "SUBNETWORK_FIGURES",
     "available_subnetwork_figures",
     "render_subnetwork_figure",
@@ -1905,18 +1909,252 @@ def available_subnetwork_figures(
         return []
     # _states holds (state, stats) pairs.
     stored = _states(ctx).get(recording)
-    if stored is None or getattr(stored[0].groups, "n_groups", 0) == 0:
+    if stored is None:
         return []
 
-    tables = _subnetwork_slice(ctx, recording, lag)
     available = []
-    for spec in SUBNETWORK_FIGURES:
-        needs = {"3_NodeMetricsByCellType": "node",
-                 "4_SubnetworkMetrics": "summary",
-                 "5_EdgeMixing": "mix"}.get(spec.name)
-        if needs is None or not tables[needs].empty:
-            available.append(spec)
+    if getattr(stored[0].groups, "n_groups", 0) > 0:
+        tables = _subnetwork_slice(ctx, recording, lag)
+        for spec in SUBNETWORK_FIGURES:
+            needs = {"3_NodeMetricsByCellType": "node",
+                     "4_SubnetworkMetrics": "summary",
+                     "5_EdgeMixing": "mix"}.get(spec.name)
+            if needs is None or not tables[needs].empty:
+                available.append(spec)
+    # One per marker from the run's cell-type calls, which a run labelled
+    # after the fact has even though it resolved no groups of its own.
+    labels = _marker_labels(ctx, recording, lag)
+    for marker in labels:
+        available.append(FigureSpec(_marker_figure_name(marker),
+                                    f"{marker}+ and {marker}- sub-networks"))
+    # Then every 4A figure again on each type's own network, drawn on demand.
+    whole = available_figures(ctx, recording, lag)
+    for marker in labels:
+        for sign in ("+", "-"):
+            for spec in whole:
+                available.append(FigureSpec(
+                    _celltype_figure_name(marker, sign, spec.name),
+                    f"{marker}{sign} network: {spec.label}"))
     return available
+
+
+#: Prefix of the 4A figures redrawn on one cell type's network; then
+#: ``<marker>_<pos|neg>__<4A figure name>``.
+CELLTYPE_FIGURE_PREFIX = "7_CellTypeNetwork_"
+_SIGN_WORD = {"+": "pos", "-": "neg"}
+
+
+def _celltype_figure_name(marker: str, sign: str, figure: str) -> str:
+    import re
+
+    safe = re.sub(r"[^A-Za-z0-9]+", "-", marker).strip("-")
+    return f"{CELLTYPE_FIGURE_PREFIX}{safe}_{_SIGN_WORD[sign]}__{figure}"
+
+
+def parse_celltype_figure_name(ctx: RenderContext, recording: str, lag: int,
+                               name: str) -> tuple[str, str, str] | None:
+    """``(marker, sign, 4A figure)`` for a cell-type network figure's name."""
+    if not name.startswith(CELLTYPE_FIGURE_PREFIX) or "__" not in name:
+        return None
+    head, figure = name[len(CELLTYPE_FIGURE_PREFIX):].split("__", 1)
+    for marker in _marker_labels(ctx, recording, lag):
+        for sign in ("+", "-"):
+            if _celltype_figure_name(marker, sign, figure) == name:
+                return marker, sign, figure
+    return None
+
+
+def celltype_network_group(name: str) -> str | None:
+    """The heading a cell-type network figure sorts under, e.g. ``"Mecp2+ network"``;
+    ``None`` for any other sub-network figure. For viewers grouping the list."""
+    if not name.startswith(CELLTYPE_FIGURE_PREFIX) or "__" not in name:
+        return None
+    head = name[len(CELLTYPE_FIGURE_PREFIX):].split("__", 1)[0]
+    marker, word = head.rsplit("_", 1)
+    return f"{marker}{'+' if word == 'pos' else '-'} network"
+
+
+def _celltype_network(ctx: RenderContext, recording: str, lag: int, marker: str,
+                      sign: str) -> tuple[np.ndarray, dict]:
+    """``(cell indices into the stored state, metrics)`` for one type's network.
+
+    The step-4 metric set on the induced network of the type's cells, computed
+    once per (recording, lag, marker, type) and kept on the context: about a
+    second, then every figure of that network reuses it. Seeded from the
+    recording, marker and type, so a redraw gives the same picture. Cartography
+    roles are re-classified against the whole network's boundaries, as the
+    pipeline's own per-cell-type figures do, so a role means the same thing in
+    every panel.
+    """
+    from meanap.pipeline import network_metrics as nm
+    from meanap.pipeline.rng import make_rng
+    from meanap.pipeline.step4 import compute_network_metrics
+
+    cache = getattr(ctx, "_celltype_cache", None)
+    if cache is None:
+        cache = {}
+        object.__setattr__(ctx, "_celltype_cache", cache)
+    key = (recording, int(lag), marker, sign)
+    if key in cache:
+        return cache[key]
+    labelled, positive = _marker_labels(ctx, recording, lag)[marker]
+    full = ctx.results[recording][f"{lag}mslag"]
+    state = _states(ctx)[recording][0]
+    active = np.asarray(full["activeChannelIndex"], dtype=int)
+    chosen = labelled & (positive if sign == "+" else ~positive)
+    idx = active[chosen]
+    adj = np.asarray(state.adjMs[f"adjM{lag}mslag"], dtype=float)
+    params = ctx.params
+    metrics = compute_network_metrics(
+        adj[np.ix_(idx, idx)], np.asarray(state.spike_counts, dtype=float)[idx],
+        state.duration_s, params.min_activity_level,
+        params.min_number_of_nodes_to_cal_net_met,
+        exclude_edges_below_threshold=params.exclude_edges_below_threshold,
+        params=params,
+        rng=make_rng(params.random_seed, "celltype-network", recording, marker,
+                     sign, str(lag)))
+    bounds = full.get("cartographyBoundaries")
+    if bounds is not None and "PC" in metrics and "Z" in metrics:
+        nd_cart_div, pop = nm.classify_node_cartography(
+            np.asarray(metrics["PC"], dtype=float), np.asarray(metrics["Z"], dtype=float),
+            *bounds)
+        metrics["NdCartDiv"] = nd_cart_div
+        metrics["cartographyBoundaries"] = bounds
+        a_n = max(int(metrics.get("aN", 0)), 1)
+        for i in range(6):
+            metrics[f"NCpn{i + 1}"] = float(pop[i] / a_n)
+            metrics[f"NCpn{i + 1}count"] = int(pop[i])
+    cache[key] = (idx, metrics)
+    return cache[key]
+
+
+def render_celltype_network_figure(
+    ctx: RenderContext, recording: str, lag: int, name: str, out_dir: Path | str, *,
+    fmt: str = "png", dpi: int | None = None, overrides: dict | None = None,
+    variant: str = "plain",
+) -> Path:
+    """One 4A figure, drawn on one cell type's own network.
+
+    *name* is one :func:`available_subnetwork_figures` lists under
+    :data:`CELLTYPE_FIGURE_PREFIX`. The network is the type's labelled cells in
+    the whole network and the connections among them; its metrics are computed
+    on first use (:func:`_celltype_network`).
+    """
+    from meanap.catnap.store import load_background
+    from meanap.network_plot import NetworkStyle
+    from meanap.pipeline.figure_output import figure_dpi
+    from meanap.pipeline.step4 import _plot_recording_lag, variant_stem
+
+    parsed = parse_celltype_figure_name(ctx, recording, lag, name)
+    if parsed is None:
+        raise ValueError(f"'{name}' is not a cell-type network figure of "
+                         f"{recording} at {lag} ms lag.")
+    marker, sign, figure = parsed
+    idx, metrics = _celltype_network(ctx, recording, lag, marker, sign)
+    if "adjMsub" not in metrics:
+        raise ValueError(f"The {marker}{sign} network of {recording} has too few "
+                         "connected cells for network figures.")
+    rec = ctx.recordings.get(recording) or RecordingInfo(
+        filename=recording, div=0.0, group="")
+    # The plotters title each figure with the recording's name (punctuation
+    # dropped), so the type goes in there, in words.
+    rec = dataclasses.replace(
+        rec, filename=f"{recording} {marker} {'positive' if sign == '+' else 'negative'}"
+                      " network")
+    params, style = _apply_overrides(ctx.params, overrides)
+    channels, coords, markers = _recording_arrays(ctx, recording)
+    if markers is not None:
+        markers = (np.asarray(markers[0])[idx], markers[1])
+    background = None
+    bg_path = _background_path(ctx, recording)
+    if bg_path is not None:
+        background = load_background(bg_path)
+    wanted = variant_stem(figure, variant)
+    if wanted is None:
+        raise ValueError(f"'{figure}' has no '{variant}' version.")
+    out_dir = Path(out_dir) / f"{marker}{_SIGN_WORD[sign]}"
+    with figure_dpi(dpi):
+        written = _plot_recording_lag(
+            rec, lag, metrics, np.asarray(channels)[idx], params, out_dir,
+            lambda m: None, {}, coords_all=None if coords is None else coords[idx],
+            cell_types=markers, background=background,
+            node_size_scale=NetworkStyle.for_run(params).node_size_scale,
+            fmt=fmt, only=wanted, style=style)
+    if not written:
+        raise ValueError(f"'{figure}' could not be drawn for the {marker}{sign} "
+                         f"network of {recording} at {lag} ms lag.")
+    return written[0]
+
+
+#: Prefix of the per-marker sub-network figures' names; the marker follows.
+MARKER_FIGURE_PREFIX = "6_Subnetworks_"
+
+
+def _marker_figure_name(marker: str) -> str:
+    import re
+
+    return MARKER_FIGURE_PREFIX + re.sub(r"[^A-Za-z0-9]+", "-", marker).strip("-")
+
+
+def _cell_type_calls(ctx: RenderContext):
+    """``CellTypeCalls.csv``, loaded once; ``None`` for a run without one."""
+    import pandas as pd
+
+    if hasattr(ctx, "_calls_cache"):
+        return ctx._calls_cache
+    path = ctx.root / "2_NeuronalActivity" / "CellTypeCalls.csv"
+    calls = pd.read_csv(path) if path.exists() else None
+    object.__setattr__(ctx, "_calls_cache", calls)
+    return calls
+
+
+def _marker_labels(ctx: RenderContext, recording: str, lag: int) -> dict:
+    """``{marker: (labelled, positive)}`` over a network's cells, in its order.
+
+    Only markers with at least :data:`meanap.stats.subnetworks.MIN_CELLS`
+    cells of each state in this network, the same rule the 5H analysis uses.
+    """
+    from meanap.stats.subnetworks import MIN_CELLS, _PREFIX, _states as marker_states
+
+    calls = _cell_type_calls(ctx)
+    metrics = ctx.results.get(recording, {}).get(f"{lag}mslag")
+    stored = _states(ctx).get(recording)
+    if calls is None or not metrics or stored is None:
+        return {}
+    rec_calls = calls[calls["FileName"] == recording]
+    if rec_calls.empty:
+        return {}
+    active = np.asarray(metrics["activeChannelIndex"], dtype=int)
+    channels = np.asarray(stored[0].channels).ravel()[active]
+    out = {}
+    for col in [c for c in rec_calls.columns if c.startswith(_PREFIX)]:
+        marker = col[len(_PREFIX):]
+        state = marker_states(rec_calls, marker)
+        by_channel = dict(zip(rec_calls["Channel"].astype(int), state))
+        states = np.array([by_channel.get(int(c)) for c in channels], dtype=object)
+        labelled = np.array([v in ("+", "-") for v in states])
+        positive = states == "+"
+        if positive.sum() >= MIN_CELLS and (labelled & ~positive).sum() >= MIN_CELLS:
+            out[marker] = (labelled, positive)
+    return out
+
+
+def _marker_recording_stats(ctx: RenderContext, recording: str, lag: int,
+                            marker: str) -> dict:
+    """This recording's 5H z-scores, if step 5 ran on the run (or beside the bundle)."""
+    import pandas as pd
+
+    from meanap.stats.run import OUTPUT_DIRNAME
+
+    for root in (ctx.root / OUTPUT_DIRNAME,):
+        path = root / f"{lag}mslag" / "subnetwork_recordings.csv"
+        if path.exists():
+            t = pd.read_csv(path, usecols=["FileName", "Marker", "Statistic", "Z"])
+            t = t[(t["FileName"] == recording) & (t["Marker"] == marker)]
+            z = dict(zip(t["Statistic"], t["Z"]))
+            return {k: z.get(k) for k in ("segregation", "segregation_distadj")
+                    if k in z}
+    return {}
 
 
 def render_subnetwork_figure(
@@ -1946,6 +2184,12 @@ def render_subnetwork_figure(
     metrics = ctx.results[recording][f"{lag}mslag"]
     state, _stats = _states(ctx)[recording]
     active = np.asarray(metrics["activeChannelIndex"], dtype=int)
+    if figure.startswith(MARKER_FIGURE_PREFIX):
+        return _render_marker_figure(ctx, recording, lag, figure, out_dir, fmt=fmt,
+                                     dpi=dpi)
+    if figure.startswith(CELLTYPE_FIGURE_PREFIX):
+        return render_celltype_network_figure(ctx, recording, lag, figure, out_dir,
+                                              fmt=fmt, dpi=dpi)
     active_groups = state.groups.subset(active)
     coords_active = np.asarray(state.coords)[active]
     adj_sub = metrics["adjMsub"]
@@ -1983,6 +2227,35 @@ def render_subnetwork_figure(
             f"'{figure}' produced nothing for {recording} at {lag} ms lag — "
             "its table is present but empty of anything plottable.")
     return out_path
+
+
+def _render_marker_figure(ctx: RenderContext, recording: str, lag: int, figure: str,
+                          out_dir, *, fmt: str, dpi) -> Path:
+    from meanap.catnap import subnetwork_plotting as snp
+    from meanap.catnap.store import load_background
+    from meanap.pipeline.figure_output import figure_dpi
+
+    labels = _marker_labels(ctx, recording, lag)
+    marker = next(m for m in labels if _marker_figure_name(m) == figure)
+    labelled, positive = labels[marker]
+    metrics = ctx.results[recording][f"{lag}mslag"]
+    state, _stats = _states(ctx)[recording]
+    active = np.asarray(metrics["activeChannelIndex"], dtype=int)
+    background = None
+    bg_path = _background_path(ctx, recording)
+    if bg_path is not None:
+        background = load_background(bg_path)
+    out_path = Path(out_dir) / f"{figure}.{fmt}"
+    with figure_dpi(dpi):
+        written = snp.plot_marker_subnetworks(
+            metrics["adjMsub"], np.asarray(state.coords)[active], positive, labelled,
+            out_path, marker=marker, title=f"{recording}  {lag} ms lag",
+            background=background,
+            stats=_marker_recording_stats(ctx, recording, lag, marker))
+    if written is None:
+        raise ValueError(f"'{figure}' has too few labelled cells to draw for "
+                         f"{recording} at {lag} ms lag.")
+    return written
 
 
 def render_subnetwork_figure_set(
