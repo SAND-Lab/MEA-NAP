@@ -1170,8 +1170,17 @@ class ResultsViewer(QWidget):
         self.across_divs = QPushButton("Across DIVs")
         self.across_divs.setObjectName("ghost")
         self.across_divs.setCheckable(True)
-        self.across_divs.toggled.connect(lambda _on: self._draw())
+        self.across_divs.toggled.connect(self._on_across_divs)
         self.across_divs.hide()
+        # The same figure on a marker's + and - networks.
+        self.both_types = QPushButton("+ and − side by side")
+        self.both_types.setObjectName("ghost")
+        self.both_types.setCheckable(True)
+        self.both_types.setToolTip(
+            "Show this figure for the marker's + network and its − network, "
+            "side by side.")
+        self.both_types.toggled.connect(self._on_both_types)
+        self.both_types.hide()
 
         self.variant = QComboBox()
         self.variant.currentIndexChanged.connect(lambda _i: self._draw())
@@ -1219,7 +1228,7 @@ class ResultsViewer(QWidget):
         bar.addWidget(self.about_button)
         bar.addWidget(self.status, 1)
         for widget in (self._variant_label, self.variant, self._split_label, self.split,
-                       self.across_divs, self.style_button, reset, save):
+                       self.both_types, self.across_divs, self.style_button, reset, save):
             bar.addWidget(widget)
         self.readout = _muted(self.HINT)
         # While something is selected its description is the longer text; the
@@ -1435,6 +1444,7 @@ class ResultsViewer(QWidget):
         self._scope = scope
         self._dismiss_preview()
         self._place_across()
+        self._place_both_types()
         if scope in (TRACKING, PARAMS):
             self.metric_card.close_card()
         if scope == TRACKING:
@@ -2017,6 +2027,7 @@ class ResultsViewer(QWidget):
         for widget in (self.split, self._split_label):
             widget.setVisible(len(splits) > 1)
         self._place_across()
+        self._place_both_types()
         self._draw()
 
     @staticmethod
@@ -2104,6 +2115,13 @@ class ResultsViewer(QWidget):
         self._generation += 1
         self._drawing = True
         self._dismiss_preview()
+        pair = self._type_pair(request)
+        if pair is not None:
+            cells = [(title, {**request, "name": name}, name == request["name"])
+                     for title, name in pair]
+            self.status.setText("Drawing both networks…")
+            self._pool.start(_DrawMany(self._generation, self._service, cells, self._signals))
+            return
         if self._across():
             recs, index = self._manifest["recordings"], self._recording_index()
             cells = [(" · ".join(t for t in (self._div_text(recs[j]), recs[j]["name"]) if t),
@@ -2114,6 +2132,51 @@ class ResultsViewer(QWidget):
             return
         self.status.setText("Drawing…")
         self._pool.start(_Draw(self._generation, self._service, request, self._signals))
+
+    @staticmethod
+    def _type_twins(name: str) -> list[tuple[str, str]] | None:
+        """``[(heading, figure name)]`` for a cell-type network figure on the
+        marker's + and its - network; ``None`` for any other figure."""
+        from meanap.pipeline.render import CELLTYPE_FIGURE_PREFIX, celltype_network_group
+
+        if not name.startswith(CELLTYPE_FIGURE_PREFIX) or "__" not in name:
+            return None
+        head, figure = name.split("__", 1)
+        if not head.endswith(("_pos", "_neg")):
+            return None
+        names = [f"{head[:-4]}_{word}__{figure}" for word in ("pos", "neg")]
+        return [(celltype_network_group(n), n) for n in names]
+
+    def _type_pair(self, request: dict | None) -> list[tuple[str, str]] | None:
+        """The two figures to draw when "+ and − side by side" is on."""
+        if (self._scope != RECORDING or not self.both_types.isChecked()
+                or not request or request.get("kind") != "subnetwork"):
+            return None
+        return self._type_twins(request.get("name", ""))
+
+    def _place_both_types(self) -> None:
+        """Offer "+ and − side by side" on a cell-type network figure."""
+        item = self.figures.currentItem()
+        chosen = item.data(0, _REQUEST_ROLE) if item is not None else None
+        twins = (self._type_twins(chosen.get("name", ""))
+                 if self._scope == RECORDING and chosen
+                 and chosen.get("kind") == "subnetwork" else None)
+        self.both_types.setVisible(twins is not None)
+
+    def _on_across_divs(self, on: bool) -> None:
+        if on and self.both_types.isChecked():
+            self.both_types.blockSignals(True)
+            self.both_types.setChecked(False)
+            self.both_types.blockSignals(False)
+        self._draw()
+
+    def _on_both_types(self, on: bool) -> None:
+        if on and self.across_divs.isChecked():
+            # One montage at a time: the two types, or the DIVs.
+            self.across_divs.blockSignals(True)
+            self.across_divs.setChecked(False)
+            self.across_divs.blockSignals(False)
+        self._draw()
 
     def _across(self) -> bool:
         """Whether the figure is to be drawn at every DIV of this culture."""

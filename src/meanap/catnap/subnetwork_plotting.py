@@ -756,3 +756,154 @@ def plot_marker_subnetworks(
     savefig(fig, out_path, default_dpi=150)
     plt.close(fig)
     return out_path
+
+
+def plot_marker_overlay(
+    adj_m: np.ndarray,
+    coords: np.ndarray,
+    positive: np.ndarray,
+    labelled: np.ndarray,
+    values: np.ndarray,
+    out_path: Path,
+    *,
+    marker: str,
+    metric: str,
+    metric_label: str,
+    title: str = "",
+    share: float = MARKER_EDGE_SHARE,
+    background: tuple | None = None,
+    n_shuffles: int = MARKER_SHUFFLES,
+) -> Path | None:
+    """One node metric of the whole network, with ``marker+`` and ``marker-``
+    cells overlaid.
+
+    *values* is the metric for each of the network's cells, computed on the
+    **whole** network, so the two types are measured on the same graph and a
+    type with few cells is still drawn. Left: the network, each cell coloured
+    by type and sized by its value, over the strongest *share* of connections
+    for context. Right: the two types' values as half violins, and the
+    difference of their means against the same difference under *n_shuffles*
+    shuffles of the labels.
+    """
+    from meanap.stats.subnetworks import null_summary
+
+    adj = np.nan_to_num(np.asarray(adj_m, dtype=float))
+    adj[adj < 0] = 0
+    np.fill_diagonal(adj, 0)
+    coords = np.asarray(coords, dtype=float)
+    values = np.asarray(values, dtype=float)
+    labelled = np.asarray(labelled, dtype=bool)
+    pos = labelled & np.asarray(positive, dtype=bool)
+    neg = labelled & ~np.asarray(positive, dtype=bool)
+    finite = np.isfinite(values)
+    if (pos & finite).sum() < 2 or (neg & finite).sum() < 2:
+        return None
+
+    fig = plt.figure(figsize=(15.5, 9.2))
+    fig.patch.set_facecolor("white")
+    grid = fig.add_gridspec(
+        2, 3, height_ratios=[0.13, 1], width_ratios=[1, 0.16, 0.62],
+        left=0.015, right=0.975, top=0.92 if title else 0.97, bottom=0.09,
+        hspace=0.04, wspace=0.0)
+    _cells_cartoon(fig.add_subplot(grid[0, 0]), [
+        (_POS_COLOR, f"{marker}+  (n={int(pos.sum())})", 300),
+        (_NEG_COLOR, f"{marker}-  (n={int(neg.sum())})", 300),
+        (_UNASSIGNED_COLOR, f"unlabelled  (n={int((~labelled).sum())})", 150),
+    ], f"Whole network, cell size: {metric_label}")
+
+    # ── the network ──────────────────────────────────────────────────────────
+    ax = fig.add_subplot(grid[1, 0])
+    if background is not None:
+        img, extent = background
+        img = np.asarray(img, dtype=float)
+        ok = img[np.isfinite(img)]
+        if ok.size:
+            lo, hi = np.percentile(ok, [1, 99])
+            ax.imshow(img, cmap="gray", origin="lower", extent=extent,
+                      vmin=lo, vmax=hi if hi > lo else lo + 1, alpha=0.6,
+                      zorder=0, interpolation="bilinear", aspect="equal")
+    iu = np.triu_indices(len(adj), 1)
+    weights = adj[iu]
+    chosen = (weights >= _top_share(weights, share)) & (weights > 0)
+    segs = [[tuple(coords[a]), tuple(coords[b])]
+            for a, b in zip(iu[0][chosen], iu[1][chosen])]
+    _draw_edges(ax, segs, weights[chosen], (0.62, 0.62, 0.62),
+                float(weights[chosen].max()) if chosen.any() else 1.0,
+                alpha=0.45, zorder=1, crowding_n=int(chosen.sum()))
+    lo, hi = float(np.nanmin(values[finite])), float(np.nanmax(values[finite]))
+    small, large = 30.0, 300.0
+
+    def area(v):
+        if hi <= lo:
+            return np.full(np.shape(v), (small + large) / 2)
+        return small + (large - small) * (np.asarray(v, dtype=float) - lo) / (hi - lo)
+
+    for mask, colour, z in ((~labelled, _UNASSIGNED_COLOR, 3), (neg, _NEG_COLOR, 4),
+                            (pos, _POS_COLOR, 5)):
+        show = mask & finite
+        ax.scatter(coords[show, 0], coords[show, 1], s=area(values[show]), c=[colour],
+                   edgecolors="white", linewidths=0.8, alpha=0.9, zorder=z)
+        gone = mask & ~finite
+        ax.scatter(coords[gone, 0], coords[gone, 1], s=small, facecolors="none",
+                   edgecolors=[colour], linewidths=0.8, zorder=z)
+    _style_spatial_axes(ax, coords)
+    ticks = [lo, (lo + hi) / 2, hi] if hi > lo else [lo]
+    handles = [plt.scatter([], [], s=area(v), c=[(0.55, 0.55, 0.55)], edgecolors="white",
+                           label=f"{v:.3g}") for v in ticks]
+    ax.legend(handles=handles, title=metric_label, loc="upper left",
+              bbox_to_anchor=(1.0, 1.0), frameon=False, fontsize=10,
+              title_fontsize=10.5, labelspacing=1.5, borderpad=0.8, handletextpad=1.2)
+    ax.text(0.5, -0.02, f"grey lines: the strongest {share:.0%} of connections",
+            transform=ax.transAxes, ha="center", va="top", fontsize=9.5,
+            color=(0.40, 0.40, 0.40))
+
+    # ── the two distributions ────────────────────────────────────────────────
+    box = fig.add_subplot(grid[1, 2])
+    rng = np.random.default_rng(0)
+    groups = [(f"{marker}+", values[pos & finite], _POS_COLOR),
+              (f"{marker}-", values[neg & finite], _NEG_COLOR)]
+    for at, (_name, vals, colour) in enumerate(groups, start=1):
+        _half_violin(box, vals, pos=at, colour=colour, width=0.3, rng=rng,
+                     limits=metric_limits(metric))
+    box.set_xticks([1, 2])
+    box.set_xticklabels([f"{name}\n(n={len(vals)})" for name, vals, _c in groups],
+                        fontsize=11)
+    box.set_xlim(0.4, 2.8)
+    box.set_ylabel(metric_label, fontsize=11)
+    box.tick_params(axis="y", labelsize=9.5)
+    box.spines[["top", "right"]].set_visible(False)
+
+    # The difference of means, against shuffles of the labels among the
+    # labelled cells: what it would be if type had nothing to do with it.
+    pool = values[labelled & finite]
+    is_pos = pos[labelled & finite]
+    observed = float(pool[is_pos].mean() - pool[~is_pos].mean())
+    k = int(is_pos.sum())
+    null = np.empty(n_shuffles)
+    for i in range(n_shuffles):
+        perm = rng.permutation(len(pool))
+        null[i] = pool[perm[:k]].mean() - pool[perm[k:]].mean()
+    summary = null_summary(observed, null)
+    z, p = summary["Z"], summary["P"]
+    if not np.isfinite(z):
+        verdict = "The two types cannot be told apart here"
+    elif p < 0.05:
+        verdict = f"{marker}+ cells are {'higher' if observed > 0 else 'lower'} than chance"
+    else:
+        verdict = "No different from chance"
+    p_text = f"p = {p:.3f}" if p >= 0.001 else "p < 0.001"
+    box.set_title(
+        f"{verdict}\n" + f"mean {marker}+ minus {marker}-: {observed:+.3g}"
+        + (f"   (z = {z:+.2f}, {p_text})" if np.isfinite(z) else ""),
+        fontsize=11.5, fontweight="bold")
+    box.text(0.5, -0.1, f"z and p against {n_shuffles} shuffles of the labels;"
+             " black dot: mean ± SEM", transform=box.transAxes, ha="center", va="top",
+             fontsize=9.5, color=(0.40, 0.40, 0.40))
+
+    if title:
+        fig.suptitle(title, fontsize=12.5, y=0.985)
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    savefig(fig, out_path, default_dpi=150)
+    plt.close(fig)
+    return out_path

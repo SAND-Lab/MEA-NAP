@@ -1718,6 +1718,17 @@ def _finding_checks(bundle: Path, tmp: Path) -> list[Check]:
                        in ("network", "activity") and not viewer.preview.isVisible(),
                        f"{viewer.scope} {viewer.figure_title.text()}"))
 
+    # A cell-type network figure has a twin on the marker's other type.
+    twins = viewer._type_twins("7_CellTypeNetwork_PV_neg__2_MEA_NetworkPlot")
+    checks.append(("a type's network figure pairs with the other type's, + first",
+                   twins == [("PV+ network", "7_CellTypeNetwork_PV_pos__2_MEA_NetworkPlot"),
+                             ("PV- network", "7_CellTypeNetwork_PV_neg__2_MEA_NetworkPlot")],
+                   str(twins)))
+    checks.append(("no other figure does, so “side by side” is not offered",
+                   viewer._type_twins("6_Subnetworks_PV") is None
+                   and viewer._type_twins("8_CellTypeOverlay_PV__ND") is None
+                   and not viewer.both_types.isVisibleTo(viewer), ""))
+
     # Cell types: the menu lists recordings by the markers they have figures for.
     checks.append(("a run with no cell types offers no cell-type filter",
                    all(r.get("markers") == [] for r in viewer._manifest["recordings"])

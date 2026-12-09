@@ -218,3 +218,34 @@ def test_recording_markers_are_those_with_figures_at_any_lag(monkeypatch):
     assert render.recording_markers(None, "rec", [10, 25, 50]) == ["Mecp2", "PV"]
     assert render.recording_markers(None, "rec", [50]) == []
     assert render.recording_markers(None, "rec", []) == []
+
+
+def test_overlay_figure_draws_and_refuses_too_few_cells(tmp_path):
+    from meanap.catnap.subnetwork_plotting import plot_marker_overlay
+
+    rng = np.random.default_rng(9)
+    n = 40
+    w = _random_weights(n, rng, density=0.9)
+    coords = rng.random((n, 2)) * 100
+    labelled = np.ones(n, bool)
+    labelled[:3] = False
+    positive = rng.random(n) < 0.5
+    values = rng.random(n)
+    values[4] = np.nan                       # a cell with no value is still placed
+    out = plot_marker_overlay(w, coords, positive, labelled, values,
+                              tmp_path / "fig.png", marker="PV", metric="PC",
+                              metric_label="Participation coefficient")
+    assert out is not None and out.exists() and out.stat().st_size > 10_000
+    few = np.zeros(n, bool)
+    few[5] = True
+    assert plot_marker_overlay(w, coords, few, labelled, values, tmp_path / "none.png",
+                               marker="PV", metric="PC", metric_label="PC") is None
+
+
+def test_overlay_and_type_network_figures_sort_under_their_own_headings():
+    from meanap.pipeline import render
+
+    assert render.celltype_network_group("8_CellTypeOverlay_PV__ND") == "PV+ and PV- overlaid"
+    assert render.celltype_network_group("7_CellTypeNetwork_PV_neg__2_MEA_NetworkPlot") \
+        == "PV- network"
+    assert render.celltype_network_group("6_Subnetworks_PV") is None

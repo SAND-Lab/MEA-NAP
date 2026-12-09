@@ -287,11 +287,14 @@ def metrics_for(request: dict | None) -> dict[str, str]:
     elif kind == "subnetwork":
         # The 4A figures on one type's network are about what they were
         # about on the whole one; the rest about the sub-networks themselves.
-        from meanap.pipeline.render import CELLTYPE_FIGURE_PREFIX
+        from meanap.pipeline.render import CELLTYPE_FIGURE_PREFIX, OVERLAY_FIGURE_PREFIX
 
         if name.startswith(CELLTYPE_FIGURE_PREFIX) and "__" in name:
             roles = _network_figure(name.split("__", 1)[1])
             roles.setdefault("title", "subnetworks")
+        elif name.startswith(OVERLAY_FIGURE_PREFIX) and "__" in name:
+            # One node metric, split by type: the card is the metric's own.
+            roles = {"title": name.split("__", 1)[1]}
         else:
             roles = {"title": "subnetworks"}
     elif kind == "stats":

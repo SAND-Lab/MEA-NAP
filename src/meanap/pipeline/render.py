@@ -75,6 +75,8 @@ __all__ = [
     "SUBNETWORK_FIGURES",
     "available_subnetwork_figures",
     "recording_markers",
+    "OVERLAY_FIGURE_PREFIX",
+    "OVERLAY_METRICS",
     "render_subnetwork_figure",
     "render_subnetwork_figure_set",
     "available_group_families",
@@ -1928,6 +1930,12 @@ def available_subnetwork_figures(
     for marker in labels:
         available.append(FigureSpec(_marker_figure_name(marker),
                                     f"{marker}+ and {marker}- sub-networks"))
+    # One node metric of the whole network at a time, the two types overlaid.
+    for marker in labels:
+        for metric in _overlay_metrics(ctx, recording, lag):
+            available.append(FigureSpec(
+                _overlay_figure_name(marker, metric),
+                f"{marker}+ and {marker}- overlaid: {OVERLAY_METRICS[metric]}"))
     # Then every 4A figure again on each type's own network, drawn on demand.
     whole = available_figures(ctx, recording, lag)
     for marker in labels:
@@ -1937,6 +1945,37 @@ def available_subnetwork_figures(
                     _celltype_figure_name(marker, sign, spec.name),
                     f"{marker}{sign} network: {spec.label}"))
     return available
+
+
+#: Prefix of the figures that overlay a marker's two types on the whole
+#: network; then ``<marker>__<node metric>``.
+OVERLAY_FIGURE_PREFIX = "8_CellTypeOverlay_"
+#: Node metric -> what it is called, in the order offered.
+OVERLAY_METRICS: dict[str, str] = {
+    "ND": "Node degree",
+    "NS": "Node strength",
+    "PC": "Participation coefficient",
+    "Z": "Within-module z-score",
+    "BC": "Betweenness centrality",
+    "Eloc": "Local efficiency",
+    "aveControl": "Average controllability",
+    "modalControl": "Modal controllability",
+}
+
+
+def _overlay_figure_name(marker: str, metric: str) -> str:
+    import re
+
+    safe = re.sub(r"[^A-Za-z0-9]+", "-", marker).strip("-")
+    return f"{OVERLAY_FIGURE_PREFIX}{safe}__{metric}"
+
+
+def _overlay_metrics(ctx: RenderContext, recording: str, lag: int) -> list[str]:
+    """The node metrics this recording's whole network has a value per cell for."""
+    full = ctx.results.get(recording, {}).get(f"{lag}mslag") or {}
+    n = len(np.atleast_1d(full.get("activeChannelIndex", [])))
+    return [m for m in OVERLAY_METRICS
+            if isinstance(full.get(m), np.ndarray) and np.shape(full[m]) == (n,)]
 
 
 #: Prefix of the 4A figures redrawn on one cell type's network; then
@@ -1980,6 +2019,9 @@ def recording_markers(ctx: RenderContext, recording: str, lags) -> list[str]:
 def celltype_network_group(name: str) -> str | None:
     """The heading a cell-type network figure sorts under, e.g. ``"Mecp2+ network"``;
     ``None`` for any other sub-network figure. For viewers grouping the list."""
+    if name.startswith(OVERLAY_FIGURE_PREFIX) and "__" in name:
+        marker = name[len(OVERLAY_FIGURE_PREFIX):].split("__", 1)[0]
+        return f"{marker}+ and {marker}- overlaid"
     if not name.startswith(CELLTYPE_FIGURE_PREFIX) or "__" not in name:
         return None
     head = name[len(CELLTYPE_FIGURE_PREFIX):].split("__", 1)[0]
@@ -2018,9 +2060,13 @@ def _celltype_network(ctx: RenderContext, recording: str, lag: int, marker: str,
     idx = active[chosen]
     adj = np.asarray(state.adjMs[f"adjM{lag}mslag"], dtype=float)
     params = ctx.params
+    # These cells already passed the run's activity filter to be in the whole
+    # network, so it is not applied again: the stored counts and this
+    # context's threshold need not be the ones the run filtered with (a
+    # multi-measure run filters each measure on its own), and re-applying
+    # them dropped cells the whole network kept.
     metrics = compute_network_metrics(
-        adj[np.ix_(idx, idx)], np.asarray(state.spike_counts, dtype=float)[idx],
-        state.duration_s, params.min_activity_level,
+        adj[np.ix_(idx, idx)], np.ones(len(idx)), 1.0, 0.0,
         params.min_number_of_nodes_to_cal_net_met,
         exclude_edges_below_threshold=params.exclude_edges_below_threshold,
         params=params,
@@ -2197,6 +2243,9 @@ def render_subnetwork_figure(
     if figure.startswith(CELLTYPE_FIGURE_PREFIX):
         return render_celltype_network_figure(ctx, recording, lag, figure, out_dir,
                                               fmt=fmt, dpi=dpi)
+    if figure.startswith(OVERLAY_FIGURE_PREFIX):
+        return _render_overlay_figure(ctx, recording, lag, figure, out_dir, fmt=fmt,
+                                      dpi=dpi)
     active_groups = state.groups.subset(active)
     coords_active = np.asarray(state.coords)[active]
     adj_sub = metrics["adjMsub"]
@@ -2261,6 +2310,40 @@ def _render_marker_figure(ctx: RenderContext, recording: str, lag: int, figure: 
     if written is None:
         raise ValueError(f"'{figure}' has too few labelled cells to draw for "
                          f"{recording} at {lag} ms lag.")
+    return written
+
+
+def _render_overlay_figure(ctx: RenderContext, recording: str, lag: int, figure: str,
+                           out_dir, *, fmt: str, dpi) -> Path:
+    from meanap.catnap import subnetwork_plotting as snp
+    from meanap.catnap.store import load_background
+    from meanap.pipeline.figure_output import figure_dpi
+
+    labels = _marker_labels(ctx, recording, lag)
+    found = [(m, k) for m in labels for k in _overlay_metrics(ctx, recording, lag)
+             if _overlay_figure_name(m, k) == figure]
+    if not found:
+        raise ValueError(f"'{figure}' is not an overlay figure of {recording} "
+                         f"at {lag} ms lag.")
+    marker, metric = found[0]
+    labelled, positive = labels[marker]
+    metrics = ctx.results[recording][f"{lag}mslag"]
+    state, _stats = _states(ctx)[recording]
+    active = np.asarray(metrics["activeChannelIndex"], dtype=int)
+    background = None
+    bg_path = _background_path(ctx, recording)
+    if bg_path is not None:
+        background = load_background(bg_path)
+    out_path = Path(out_dir) / f"{figure}.{fmt}"
+    with figure_dpi(dpi):
+        written = snp.plot_marker_overlay(
+            metrics["adjMsub"], np.asarray(state.coords)[active], positive, labelled,
+            np.asarray(metrics[metric], dtype=float), out_path, marker=marker,
+            metric=metric, metric_label=OVERLAY_METRICS[metric],
+            title=f"{recording}  {lag} ms lag", background=background)
+    if written is None:
+        raise ValueError(f"'{figure}' has too few labelled cells with a value to "
+                         f"draw for {recording} at {lag} ms lag.")
     return written
 
 
