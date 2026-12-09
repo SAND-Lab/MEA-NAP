@@ -473,3 +473,169 @@ def plot_edge_mix_matrix(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     savefig(fig, out_path, default_dpi=150)
     plt.close(fig)
+
+
+# ── One marker's two sub-networks, for the 5H analysis ───────────────────────
+
+#: Share of a recording's connections drawn in :func:`plot_marker_subnetworks`.
+#: Calcium networks run at 0.85-0.97 density, where drawing every edge (or the
+#: strongest few thousand, which is nearly every edge) shows no structure.
+MARKER_EDGE_SHARE = 0.05
+
+_POS_COLOR = (0.835, 0.369, 0.000)    # vermillion
+_NEG_COLOR = (0.000, 0.447, 0.698)    # blue
+_BETWEEN_COLOR = (0.45, 0.45, 0.45)
+
+
+def _top_share(values: np.ndarray, share: float) -> float:
+    """The weight above which *share* of the (upper-triangle) pairs lie."""
+    positive = values[values > 0]
+    if positive.size == 0:
+        return np.inf
+    return float(np.quantile(values, 1 - share)) if np.mean(values > 0) > share \
+        else float(positive.min())
+
+
+def plot_marker_subnetworks(
+    adj_m: np.ndarray,
+    coords: np.ndarray,
+    positive: np.ndarray,
+    labelled: np.ndarray,
+    out_path: Path,
+    *,
+    marker: str,
+    title: str = "",
+    share: float = MARKER_EDGE_SHARE,
+    background: tuple | None = None,
+    stats: dict | None = None,
+    node_size: float = 18.0,
+) -> Path | None:
+    """A recording's ``marker+`` and ``marker-`` sub-networks, side by side.
+
+    *adj_m* and *coords* cover the network's cells; *labelled* marks those
+    with a ``+``/``-`` call for *marker* and *positive* their state (ignored
+    where unlabelled). Two rows share one layout:
+
+    * **Strongest connections**: the top *share* of the labelled cells'
+      pairs by weight, one cutoff for every panel.
+    * **Stronger than expected**: the top *share* by weight minus each pair's
+      expected weight given its two cells' strengths and their distance
+      (:func:`meanap.stats.subnetworks.expected_weights`), which is what the
+      segregation score is computed on. A type that is merely more connected,
+      or a pair that is merely close, does not stand out here.
+
+    Columns: every labelled cell with edges coloured by pair type, then the
+    ``+`` sub-network, the ``-`` sub-network and the edges between them. Each
+    panel's title gives how many of that block's pairs made the cut, against
+    the *share* expected if type did not matter. *stats*
+    (``{statistic: z}``, from ``subnetwork_recordings.csv``) is quoted in the
+    title.
+    """
+    from scipy.spatial.distance import pdist, squareform
+
+    from meanap.stats.subnetworks import expected_weights
+
+    adj = np.nan_to_num(np.asarray(adj_m, dtype=float))
+    adj[adj < 0] = 0
+    np.fill_diagonal(adj, 0)
+    coords = np.asarray(coords, dtype=float)
+    labelled = np.asarray(labelled, dtype=bool)
+    pos = labelled & np.asarray(positive, dtype=bool)
+    neg = labelled & ~np.asarray(positive, dtype=bool)
+    if pos.sum() < 2 or neg.sum() < 2:
+        return None
+
+    idx = np.flatnonzero(labelled)
+    sub = adj[np.ix_(idx, idx)]
+    resid_sub = sub - expected_weights(sub, squareform(pdist(coords[idx])))
+    resid = np.zeros_like(adj)
+    resid[np.ix_(idx, idx)] = resid_sub
+
+    iu = np.triu_indices(len(adj), 1)
+    in_pool = labelled[iu[0]] & labelled[iu[1]]
+    blocks = {
+        "pos": pos[iu[0]] & pos[iu[1]],
+        "neg": neg[iu[0]] & neg[iu[1]],
+        "between": (pos[iu[0]] & neg[iu[1]]) | (neg[iu[0]] & pos[iu[1]]),
+    }
+    colours = {"pos": _POS_COLOR, "neg": _NEG_COLOR, "between": _BETWEEN_COLOR}
+    names = {"pos": f"{marker}+ to {marker}+", "neg": f"{marker}- to {marker}-",
+             "between": f"{marker}+ to {marker}-"}
+
+    rows = [("Strongest connections", adj, adj[iu]),
+            ("Stronger than expected from strength and distance", resid, resid[iu])]
+    fig, axes = plt.subplots(2, 4, figsize=(19, 10.2), squeeze=False)
+    fig.patch.set_facecolor("white")
+    for r, (row_title, mat, values) in enumerate(rows):
+        cut = _top_share(values[in_pool], share)
+        chosen = in_pool & (values >= cut) & (values > 0)
+        w_max = float(values[chosen].max()) if chosen.any() else 1.0
+        for c, which in enumerate(("all", "pos", "neg", "between")):
+            ax = axes[r, c]
+            if background is not None:
+                img, extent = background
+                img = np.asarray(img, dtype=float)
+                finite = img[np.isfinite(img)]
+                if finite.size:
+                    lo, hi = np.percentile(finite, [1, 99])
+                    ax.imshow(img, cmap="gray", origin="lower", extent=extent,
+                              vmin=lo, vmax=hi if hi > lo else lo + 1, alpha=0.6,
+                              zorder=0, interpolation="bilinear", aspect="equal")
+            ax.scatter(coords[~labelled, 0], coords[~labelled, 1], s=node_size * 0.4,
+                       c=[_UNASSIGNED_COLOR], edgecolors="none", zorder=1)
+            keys = ("between", "neg", "pos") if which == "all" else (which,)
+            n_drawn = sum(int((chosen & blocks[k]).sum()) for k in keys)
+            for k in keys:
+                sel = chosen & blocks[k]
+                segs = [[tuple(coords[a]), tuple(coords[b])]
+                        for a, b in zip(iu[0][sel], iu[1][sel])]
+                _draw_edges(ax, segs, values[sel], colours[k], w_max,
+                            alpha=0.55 if k == "between" else 0.85,
+                            zorder=2 if k == "between" else 3, crowding_n=n_drawn)
+            show_pos = which in ("all", "pos", "between")
+            show_neg = which in ("all", "neg", "between")
+            faint = (0.80, 0.80, 0.80)
+            ax.scatter(coords[pos, 0], coords[pos, 1], s=node_size,
+                       c=[_POS_COLOR if show_pos else faint], edgecolors="white",
+                       linewidths=0.3, zorder=5)
+            ax.scatter(coords[neg, 0], coords[neg, 1], s=node_size,
+                       c=[_NEG_COLOR if show_neg else faint], edgecolors="white",
+                       linewidths=0.3, zorder=5)
+            if which == "all":
+                head = f"{row_title}\n(top {share:.0%} of labelled pairs)"
+            else:
+                n_block = int(blocks[which].sum())
+                n_in = int((chosen & blocks[which]).sum())
+                frac = n_in / n_block if n_block else np.nan
+                head = (f"{names[which]}\n{n_in} of {n_block} pairs drawn "
+                        f"({frac:.1%}; {share:.0%} if type didn't matter)")
+            ax.set_title(head, fontsize=9.5)
+            _style_spatial_axes(ax, coords)
+
+    handles = [
+        plt.Line2D([], [], marker="o", ls="", color=_POS_COLOR, markersize=7,
+                   label=f"{marker}+ (n={int(pos.sum())})"),
+        plt.Line2D([], [], marker="o", ls="", color=_NEG_COLOR, markersize=7,
+                   label=f"{marker}- (n={int(neg.sum())})"),
+        plt.Line2D([], [], marker="o", ls="", color=_UNASSIGNED_COLOR, markersize=5,
+                   label=f"unlabelled (n={int((~labelled).sum())})"),
+        plt.Line2D([], [], color=_BETWEEN_COLOR, lw=1.5, label=f"{marker}+ to {marker}- edge"),
+    ]
+    fig.legend(handles=handles, loc="lower center", ncol=4, frameon=False, fontsize=9)
+    lines = [title] if title else []
+    if stats:
+        from meanap.stats.subnetworks import statistic_label
+
+        parts = [f"{statistic_label(k, marker)} z = {v:+.2f}" for k, v in stats.items()
+                 if v is not None and np.isfinite(v)]
+        if parts:
+            lines.append("  ·  ".join(parts) + "   (z against shuffled labels)")
+    if lines:
+        fig.suptitle("\n".join(lines), fontsize=11)
+    # Leave room for the suptitle: one line per entry in *lines*.
+    fig.tight_layout(rect=(0, 0.04, 1, 1 - 0.035 * len(lines)))
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    savefig(fig, out_path, default_dpi=150)
+    plt.close(fig)
+    return out_path

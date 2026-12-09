@@ -24,6 +24,8 @@ from PyQt6.QtWidgets import (
     QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
+from meanap.stats.subnetwork_suite import DEFAULT_PC_NULLS, pc_norm_cost
+
 __all__ = ["StatsPanel"]
 
 #: Preset effort levels. The step's cost is dominated by the permutation null
@@ -33,16 +35,31 @@ PRESETS = {
     "Quick look": dict(n_repeats=1, n_permutations=0, n_orderings=40,
                        importance_repeats=3, per_age_decoding=False,
                        shapley_orderings=20, shapley_max_features=10,
-                       sweep_subsamples=5, mosaic_permutations=0),
+                       sweep_subsamples=5, mosaic_permutations=0,
+                       subnetwork_permutations=200,
+                       subnetwork_suite_shuffles=8),
     "Standard": dict(n_repeats=5, n_permutations=200, n_orderings=200,
                      importance_repeats=10, per_age_decoding=True,
                      shapley_orderings=100, shapley_max_features=15,
-                     sweep_subsamples=20, mosaic_permutations=100),
+                     sweep_subsamples=20, mosaic_permutations=100,
+                     subnetwork_permutations=1000,
+                     subnetwork_suite_shuffles=20),
     "Thorough": dict(n_repeats=10, n_permutations=1000, n_orderings=500,
                      importance_repeats=20, per_age_decoding=True,
                      shapley_orderings=300, shapley_max_features=20,
-                     sweep_subsamples=40, mosaic_permutations=500),
+                     sweep_subsamples=40, mosaic_permutations=500,
+                     subnetwork_permutations=2000,
+                     subnetwork_suite_shuffles=50),
 }
+
+
+def _duration(seconds: float) -> str:
+    """A rough running time, in the unit that reads best."""
+    if seconds < 90:
+        return f"{seconds:.0f} s"
+    if seconds < 5400:
+        return f"{seconds / 60:.0f} min"
+    return f"{seconds / 3600:.1f} h"
 
 
 def has_adjacency(source: Path) -> bool:
@@ -87,6 +104,7 @@ class StatsPanel(QWidget):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.addWidget(self._build_source_box())
         layout.addWidget(self._build_analyses_box())
+        layout.addWidget(self._build_subnetwork_box())
         layout.addWidget(self._build_run_box())
         layout.addWidget(self._build_log_box(), stretch=1)
 
@@ -311,7 +329,9 @@ class StatsPanel(QWidget):
         self.preset.setToolTip(
             "How much cross-validation and how many permutations. Quick look "
             "skips the permutation null entirely; Thorough is worth it when a "
-            "p-value near 0.005 has to be resolved.")
+            "p-value near 0.005 has to be resolved.\n\n"
+            "Also sets the cell-type sub-networks' same-size shuffles (8, 20, "
+            "50), which can then be changed below.")
         form.addRow("Effort:", self.preset)
 
         self.sweep_size = QComboBox()
@@ -335,6 +355,130 @@ class StatsPanel(QWidget):
 
         outer.addLayout(form)
         return box
+
+    def _build_subnetwork_box(self) -> QWidget:
+        box = QGroupBox("Cell-type sub-networks")
+        outer = QVBoxLayout(box)
+
+        self.subnet_cb = QCheckBox(
+            "Within and between cell types  (do cells prefer their own type?)")
+        self.subnet_cb.setChecked(True)
+        self.subnet_cb.setToolTip(
+            "For a CAT-NAP run with cell-type calls: whether same-type pairs "
+            "are more strongly connected than mixed pairs, beyond each cell's "
+            "overall strength and, where cell positions are known, distance. "
+            "Every marker with enough labelled cells is analysed, against "
+            "label shuffles.\n\n"
+            "Skipped automatically when the run has no calls. Under a minute.")
+        outer.addWidget(self.subnet_cb)
+
+        nested = QVBoxLayout()
+        nested.setContentsMargins(24, 0, 0, 0)
+        nested.setSpacing(2)
+        self.suite_cb = QCheckBox(
+            "MEA-NAP network metrics on each type's network  (is one type's network special?)")
+        self.suite_cb.setChecked(True)
+        self.suite_cb.setToolTip(
+            "Recomputes step 4's network metrics (density, efficiency, "
+            "clustering, small-worldness, modularity, participation, "
+            "controllability) on the marker+ cells' network and on the "
+            "marker- cells' network, and compares each with the same metric on "
+            "random cell sets of the same sizes.\n\n"
+            "Running time is proportional to the number of shuffles: every "
+            "shuffle recomputes the metrics on two networks. About 2-4 minutes "
+            "for 126 recordings at 20 shuffles on 16 cores.")
+        nested.addWidget(self.suite_cb)
+
+        pc_row = QVBoxLayout()
+        pc_row.setContentsMargins(24, 0, 0, 0)
+        self.pcnorm_cb = QCheckBox(
+            "include the normalised participation coefficient  (slow on large dense networks)")
+        self.pcnorm_cb.setChecked(False)
+        self.pcnorm_cb.setToolTip(
+            "Step 4's normalised participation coefficient, which compares "
+            "each cell's spread of connections across modules with that in "
+            "rewired null networks. Off by default because it is the one "
+            "metric that needs null networks of its own, for every network it "
+            "scores: the observed pair and every shuffle.\n\n"
+            "Its cost is 2 × (shuffles + 1) × null networks per recording and "
+            "marker. One null network takes one core about 0.1 s at 130 cells "
+            "and 66% density, 1.2 s at 450 cells and 40% density, and 9 s at "
+            "450 cells fully connected: it grows faster than the number of "
+            "connections. The cores share the recordings.")
+        pc_row.addWidget(self.pcnorm_cb)
+        nested.addLayout(pc_row)
+        outer.addLayout(nested)
+
+        form = QFormLayout()
+        form.setContentsMargins(0, 8, 0, 0)
+        self.suite_shuffles = QSpinBox()
+        self.suite_shuffles.setRange(2, 1000)
+        self.suite_shuffles.setValue(PRESETS["Standard"]["subnetwork_suite_shuffles"])
+        self.suite_shuffles.setToolTip(
+            "Random cell sets, of the two types' sizes, that each recording's "
+            "metrics are compared with. Running time grows in proportion: "
+            "twice the shuffles, twice the time.\n\n"
+            "20 separates a real difference from a size effect; more resolve "
+            "smaller p-values within a recording, but the across-recording "
+            "comparison rests on the number of cultures, not on this.")
+        form.addRow("Same-size shuffles:", self.suite_shuffles)
+
+        self.pc_nulls = QSpinBox()
+        self.pc_nulls.setRange(5, 1000)
+        self.pc_nulls.setValue(DEFAULT_PC_NULLS)
+        self.pc_nulls.setToolTip(
+            "Null networks per network for the normalised participation "
+            "coefficient. Running time grows in proportion to this times the "
+            "shuffles above.\n\n"
+            "The result's random error shrinks with the square root: 4× the "
+            "nulls halves it. At 20, a network's mean moves by about 0.002 "
+            "between runs, against differences between cells of 0.14-0.20, "
+            "which is enough here because only the network mean is used. Step 4 "
+            "uses 100, because it reports every cell's value.")
+        form.addRow("PC null networks:", self.pc_nulls)
+        outer.addLayout(form)
+
+        self.subnet_note = QLabel()
+        self.subnet_note.setWordWrap(True)
+        self.subnet_note.setStyleSheet("font-size: 11px; color: gray;")
+        outer.addWidget(self.subnet_note)
+
+        for widget in (self.subnet_cb, self.suite_cb, self.pcnorm_cb):
+            widget.toggled.connect(self._refresh_subnetworks)
+        for spin in (self.suite_shuffles, self.pc_nulls):
+            spin.valueChanged.connect(self._refresh_subnetworks)
+        self.preset.currentTextChanged.connect(self._on_preset_changed)
+        self._refresh_subnetworks()
+        return box
+
+    def _on_preset_changed(self, name: str) -> None:
+        shuffles = PRESETS.get(name, {}).get("subnetwork_suite_shuffles")
+        if shuffles is not None:
+            self.suite_shuffles.setValue(shuffles)
+
+    def _refresh_subnetworks(self, *_args) -> None:
+        on = self.subnet_cb.isChecked()
+        suite = on and self.suite_cb.isChecked()
+        pc = suite and self.pcnorm_cb.isChecked()
+        self.suite_cb.setEnabled(on)
+        self.pcnorm_cb.setEnabled(suite)
+        self.suite_shuffles.setEnabled(suite)
+        self.pc_nulls.setEnabled(pc)
+        if not suite:
+            self.subnet_note.setText("")
+            return
+        shuffles = self.suite_shuffles.value()
+        scored = 2 * (shuffles + 1)
+        text = (f"Each recording and marker: {scored} networks scored "
+                f"(2 types × {shuffles + 1}, the observed pair and {shuffles} shuffles).")
+        if pc:
+            nulls = pc_norm_cost(shuffles, self.pc_nulls.value())
+            text += (f" The normalised participation coefficient adds {nulls:,} null "
+                     f"networks per recording and marker: about {_duration(nulls * 0.1)} "
+                     f"of one core at 130 cells, {_duration(nulls * 1.2)} at 450 cells "
+                     f"and 40% density, {_duration(nulls * 9)} at 450 cells fully "
+                     f"connected (the types' networks are smaller than the whole).")
+        self.subnet_note.setText(text)
 
     def _build_run_box(self) -> QWidget:
         box = QWidget()
@@ -514,6 +658,7 @@ class StatsPanel(QWidget):
             density_sweep=self.sweep_cb.isChecked() and self.sweep_cb.isEnabled(),
             measure_comparison=self.measures_cb.isChecked(),
             celltype_mosaic=self.mosaic_cb.isChecked(),
+            celltype_subnetworks=self.subnet_cb.isChecked(),
             sweep_n_nodes=self.sweep_size.currentData(),
             decoding_target=self.decode_target.currentData(),
             regression_target=self.regress_target.currentData(),
@@ -521,6 +666,11 @@ class StatsPanel(QWidget):
         )
         for field, value in PRESETS[self.preset.currentText()].items():
             setattr(settings, field, value)
+        # The shuffles follow the preset into their box, where they can be changed.
+        settings.subnetwork_metric_suite = self.suite_cb.isChecked()
+        settings.subnetwork_suite_shuffles = self.suite_shuffles.value()
+        settings.subnetwork_pc_nulls = (self.pc_nulls.value()
+                                        if self.pc_nulls.isEnabled() else 0)
         return settings
 
     def choose_source_dialog(self) -> Path | None:

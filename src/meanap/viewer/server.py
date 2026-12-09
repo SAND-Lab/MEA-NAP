@@ -53,7 +53,7 @@ from meanap.pipeline.render import (
     activity_figure_variants,
     available_sorting_check_figures, available_stim_check_figures,
     available_edge_check_lags, render_edge_check_figure,
-    available_subnetwork_figures, render_subnetwork_figure,
+    available_subnetwork_figures, celltype_network_group, render_subnetwork_figure,
     available_group_families, available_lag_series, available_stats_figures,
     available_stats_lags, cached_comparison_figure, cached_stats_figure,
     cached_figure, cached_lag_series_figure, comparison_axes, gallery, load_context,
@@ -532,8 +532,11 @@ class ViewerService:
                 "edge_checks": available_edge_check_lags(self.ctx, name),
                 # Per lag, like the network figures — a cell type's role can
                 # differ between lags, so these are addressed the same way.
+                # "group" heads the 4A figures redrawn on one cell type's
+                # network ("Mecp2+ network"), so a viewer can fold them.
                 "subnetworks": {
-                    str(lag): [{"name": f.name, "label": f.label}
+                    str(lag): [{"name": f.name, "label": f.label,
+                                "group": celltype_network_group(f.name)}
                                for f in available_subnetwork_figures(
                                    self.ctx, name, lag)]
                     for lag in lags

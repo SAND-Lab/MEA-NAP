@@ -1223,8 +1223,16 @@ class ResultsViewer(QWidget):
         foot = QHBoxLayout()
         foot.addWidget(self.readout, 1)
         foot.addWidget(self.selection)
+        #: A step-5 figure's caption, under its title; hidden for the others,
+        #: whose metric cards say what they show.
+        self.figure_caption = _muted("")
+        self.figure_caption.setWordWrap(True)
+        self.figure_caption.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.figure_caption.hide()
         middle, middle_box = _card()
         middle_box.addLayout(bar)
+        middle_box.addWidget(self.figure_caption)
         middle_box.addWidget(self._stack, 1)
         middle_box.addLayout(foot)
 
@@ -1775,6 +1783,22 @@ class ResultsViewer(QWidget):
                 or self._branch(self.figures, "Network")
             self._leaf(branch, "Edge threshold check",
                        {"kind": "edge_check", "name": "ProbThreshCheck"})
+        subnets = (rec.get("subnetworks") or {}).get(str(lag), []) if lag is not None else []
+        if subnets:
+            # Cell types: the summary drawings first, then the 4A figures
+            # again on each type's own network, one branch per type.
+            branch = self._branch(self.figures, "Cell-type sub-networks")
+            groups: dict[str, QTreeWidgetItem] = {}
+            for figure in subnets:
+                parent, label = branch, figure["label"]
+                heading = figure.get("group")
+                if heading:
+                    if heading not in groups:
+                        groups[heading] = self._branch(branch, heading)
+                    parent = groups[heading]
+                    if label.startswith(heading + ": "):
+                        label = label[len(heading) + 2:]
+                self._leaf(parent, label, {"kind": "subnetwork", "name": figure["name"]})
         if rec.get("stim"):
             # MEA-Stim: what the stimulus did, then the networks it evoked.
             branch = self._branch(self.figures, "Stimulation")
@@ -1825,7 +1849,10 @@ class ResultsViewer(QWidget):
                 sub = self._branch(branch, group["label"])
                 for figure in group.get("figures", []):
                     self._leaf(sub, figure["label"], {
-                        "kind": "stats", "lag": entry["lag"], "key": figure["key"]})
+                        "kind": "stats", "lag": entry["lag"], "key": figure["key"],
+                        # Shown under the figure: what it plots and how to
+                        # read it, as the report and the web viewer show it.
+                        "caption": figure.get("caption", "")})
 
     @staticmethod
     def _identity(request: dict | None) -> tuple | None:
@@ -1913,6 +1940,7 @@ class ResultsViewer(QWidget):
             self._stack.setCurrentWidget(self.view)
             self.view.show_message("Nothing to draw here.")
             self.figure_title.setText("")
+            self.figure_caption.hide()
             return
         parent = select.parent()
         while parent is not None:
@@ -1944,6 +1972,9 @@ class ResultsViewer(QWidget):
         if not request:
             return
         self.figure_title.setText(item.text(0))
+        caption = request.get("caption", "")
+        self.figure_caption.setText(caption)
+        self.figure_caption.setVisible(bool(caption))
         self._place_info(request)
         variants = item.data(0, _VARIANTS_ROLE) or ["plain"]
         self._fill_combo(self.variant, [(v, _VARIANT_LABELS.get(v, v)) for v in variants])
@@ -1977,12 +2008,12 @@ class ResultsViewer(QWidget):
             return None
         kind = chosen["kind"]
         if kind in ("network", "activity", "spike_check", "sorting_check", "edge_check", "stim",
-                    "stim_check"):
+                    "stim_check", "subnetwork"):
             rec = self._recording()
             if rec is None:
                 return None
             request = {"kind": kind, "recording": rec["name"], "name": chosen["name"]}
-            if kind == "edge_check":
+            if kind in ("edge_check", "subnetwork"):
                 request["lag"] = self.lag.currentData()
             if kind == "activity":
                 from meanap.viewer.controls import parse_activity_overrides

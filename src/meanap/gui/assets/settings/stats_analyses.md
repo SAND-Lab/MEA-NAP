@@ -4,7 +4,7 @@ name: Statistics and machine learning analyses
 tab: Stats & ML
 labels: Run to analyse; Analyses; Progress
 params:
-related: stats_decoding, density_sweep
+related: stats_decoding, density_sweep, stats_subnetworks
 ---
 Step 5 analyses a finished run: an output folder or a `.meanap` bundle. It reads the run's metric tables and writes its results to `5_StatsAndML/<lag>/`.
 
@@ -22,6 +22,8 @@ Step 5 analyses a finished run: an output folder or a `.meanap` bundle. It reads
 - **Density sweep** (off): compares topology at matched density and network size. See its own card.
 - **Compare measures of activity**: CAT-NAP runs with more than one measure only. It is free.
 - **Cell types: Mecp2 mosaic**: CAT-NAP runs with cell-type calls only.
+
+**Cell-type sub-networks** has its own box and its own card. It covers whether each cell type forms a network of its own, and step 4's metrics on each type's network.
 
 **Progress** shows the step's log while it runs.
 

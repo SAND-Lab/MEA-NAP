@@ -100,6 +100,28 @@ class StatsSettings:
     #: re-runs the cross-validation at every age, so this, not the mixed models,
     #: is what to lower for a quick look.
     mosaic_permutations: int = 100
+    #: Connections within and between cell types, and each type's own
+    #: sub-network, against shuffled labels (:mod:`meanap.stats.subnetworks`).
+    #: On by default; a run without cell-type calls skips it. It reads the
+    #: stored adjacency matrices, so a bundle is unpacked for it.
+    celltype_subnetworks: bool = True
+    #: Markers to analyse; empty means every marker with enough labelled
+    #: network cells of both states.
+    subnetwork_markers: tuple[str, ...] = ()
+    #: Label shuffles per recording for the within/between statistics: matrix
+    #: products, so cheap at any count.
+    subnetwork_permutations: int = 1000
+    #: The step-4 network metrics recomputed on each type's own network, each
+    #: against same-size shuffles (:mod:`meanap.stats.subnetwork_suite`).
+    #: About a second per network per shuffle: ~4 minutes for a 370-recording run on
+    #: 32 cores at 20 shuffles.
+    subnetwork_metric_suite: bool = True
+    subnetwork_suite_shuffles: int = 20
+    #: Null networks per network for the normalised participation coefficient
+    #: in those metrics; 0 leaves it out. Off by default: it multiplies the
+    #: cost by 2 x (shuffles + 1) x this many null networks per recording and
+    #: marker, and a null network on a dense 450-cell network takes seconds.
+    subnetwork_pc_nulls: int = 0
 
     #: Restrict to these metrics; empty means every metric the run computed.
     metrics: tuple[str, ...] = ()
@@ -249,7 +271,8 @@ def run_stats(
     # extraction kept alive rather than closed the moment the tables are out.
     sweep_bundle = None
     sweep_root = Path(source)
-    if settings.density_sweep and not sweep_root.is_dir():
+    if ((settings.density_sweep or settings.celltype_subnetworks)
+            and not sweep_root.is_dir()):
         from meanap.pipeline.bundle import open_bundle
 
         sweep_bundle = open_bundle(source)
@@ -335,6 +358,15 @@ def run_stats(
                 except Exception as exc:
                     result.skipped.append(f"{name}/mosaic: {exc}")
                     log(f"  ! mosaic failed: {exc}")
+                    log(traceback.format_exc(limit=3))
+
+            if settings.celltype_subnetworks:
+                try:
+                    _run_subnetworks(sub, folder, settings, result, lag, activity,
+                                     log, computed, sweep_root)
+                except Exception as exc:
+                    result.skipped.append(f"{name}/subnetworks: {exc}")
+                    log(f"  ! sub-networks failed: {exc}")
                     log(traceback.format_exc(limit=3))
 
             _draw_all(computed, folder, settings, scheme, result, log)
@@ -1218,6 +1250,50 @@ def _run_mosaic(cells, folder: Path, settings, result: StatsRunResult, lag,
                  & (pooled["PValueFDR"] < 0.05)).sum()),
         }
     computed.mosaic = res
+
+
+def _run_subnetworks(ds: StatsDataset, folder: Path, settings, result: StatsRunResult,
+                     lag, activity, log, computed: StatsResults, run_root: Path) -> None:
+    """Within- and between-type connections, and each type's own sub-network."""
+    from meanap.stats import subnetworks
+
+    res = subnetworks.run_subnetworks(
+        _activity_source_root(run_root, ds), ds, lag=lag, activity=activity,
+        markers=settings.subnetwork_markers,
+        n_permutations=settings.subnetwork_permutations,
+        seed=settings.seed, log=log, calls_root=run_root,
+        metric_suite=settings.subnetwork_metric_suite,
+        suite_shuffles=settings.subnetwork_suite_shuffles,
+        suite_pc_nulls=settings.subnetwork_pc_nulls,
+        params=_run_params(run_root))
+    for line in subnetworks.summary_lines(res):
+        log(line)
+    if not res.ran:
+        # Not applicable rather than failed (no calls, no labelled networks):
+        # the log says why, as the mosaic analysis does.
+        return
+    for attr, name in {**subnetworks.SubnetworkResults.FILES,
+                       **subnetworks.SubnetworkResults.SUITE_FILES}.items():
+        _write_table(getattr(res, attr), folder / name, result)
+    pooled = res.effects[(res.effects["Scope"] == "pooled")
+                         & (res.effects["Contrast"] == "vs shuffle")]
+    result.summary.setdefault("subnetworks", {})[str(lag)] = {
+        "markers": res.markers,
+        "n_recordings": {m: int(res.recordings.loc[res.recordings["Marker"] == m,
+                                                    "FileName"].nunique())
+                         for m in res.markers},
+        "segregation_fdr05": int(((pooled["Statistic"] == "segregation")
+                                  & (pooled["PValueFDR"] < 0.05)).sum()),
+    }
+    computed.subnetworks = res
+
+
+def _run_params(run_root: Path):
+    """The run's own :class:`~meanap.params.Params`, or ``None`` without one."""
+    from meanap.params import PARAMS_FILENAME, load_params
+
+    path = Path(run_root) / PARAMS_FILENAME
+    return load_params(path)[0] if path.exists() else None
 
 
 def _write_summary(dest: Path, result: StatsRunResult, settings: StatsSettings) -> None:

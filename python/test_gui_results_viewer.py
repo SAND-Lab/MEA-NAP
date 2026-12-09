@@ -1913,6 +1913,30 @@ def _card_text_checks() -> list[Check]:
     checks.append(("a summary key finds the card of its measure",
                    lookup("PCmeanTop10").key == "PC" and lookup("NDmean").key == "ND"
                    and lookup("ncpn3").key == "NC", ""))
+    import re
+
+    from meanap.metric_info import METRICS_DIR, metrics_for
+
+    stats = {key: metrics_for({"kind": "stats", "key": key}).get("title")
+             for key in ("subnetwork_summary", "subnetwork_by_age", "subnetwork_blocks",
+                         "subnetwork_metric_z_PV", "subnetwork_metric_values_Mecp2",
+                         "effect_sizes")}
+    checks.append(("a sub-network stats figure opens the card it is about, and only those do",
+                   stats == {"subnetwork_summary": "segregation",
+                             "subnetwork_by_age": "segregation",
+                             "subnetwork_blocks": "segregation",
+                             "subnetwork_metric_z_PV": "subnetworks",
+                             "subnetwork_metric_values_Mecp2": "subnetworks",
+                             "effect_sizes": None}, str(stats)))
+    seg = lookup("segregation_distadj")
+    pictures = [seg.image, *re.findall(r"!\[[^\]]*\]\(([^)]+)\)", seg.body)]
+    checks.append(("each segregation version finds the card, and its cartoons are there",
+                   seg.key == "segregation" and len(pictures) == 2
+                   and all((METRICS_DIR / f).is_file() for f in pictures), str(pictures)))
+    # Qt's Markdown drops a picture with no alt text without a word.
+    blank = [k for k, c in cards.items() if re.search(r"!\[\s*\]\(", c.body)]
+    checks.append(("no picture in a card's text is left without alt text", not blank,
+                   str(blank)))
     params = Params(min_activity_level=0.37)
     text = render_markdown(lookup("FR"), params)
     checks.append(("the run's own settings are filled in",

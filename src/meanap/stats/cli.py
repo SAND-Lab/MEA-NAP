@@ -56,6 +56,31 @@ def build_parser() -> argparse.ArgumentParser:
                             "calls")
     which.add_argument("--mosaic-marker", default="Mecp2",
                        help="Marker whose mosaic is analysed (default: Mecp2)")
+    which.add_argument("--no-subnetworks", dest="subnetworks", action="store_false",
+                       help="Skip the cell-type sub-network analysis (connections "
+                            "within and between types, against label shuffles), "
+                            "which otherwise runs whenever the run has cell-type "
+                            "calls")
+    which.add_argument("--subnetwork-markers", nargs="+", default=None, metavar="MARKER",
+                       help="Markers for the sub-network analysis (default: every "
+                            "marker with enough labelled cells of both states)")
+    which.add_argument("--no-subnetwork-metrics", dest="subnetwork_metrics",
+                       action="store_false",
+                       help="Skip recomputing the step-4 network metrics on each "
+                            "cell type's own network (the slow part of the "
+                            "sub-network analysis)")
+    which.add_argument("--subnetwork-shuffles", type=int, default=20,
+                       help="Same-size shuffles per recording for those metrics "
+                            "(default: 20)")
+    which.add_argument("--subnetwork-pc-nulls", type=int, default=0, metavar="N",
+                       help="Add the normalised participation coefficient to those "
+                            "metrics, against N null networks per network (default: "
+                            "0, left out). Costs 2 x (shuffles + 1) x N null networks "
+                            "per recording and marker; 20 is enough for network "
+                            "means")
+    which.add_argument("--subnetwork-permutations", type=int, default=1000,
+                       help="Label shuffles per recording for the within/between "
+                            "statistics (default: 1000)")
 
     targets = parser.add_argument_group("targets")
     targets.add_argument("--decode", dest="decoding_target", default=None,
@@ -165,6 +190,12 @@ def main(argv: list[str] | None = None) -> int:
         celltype_mosaic=args.mosaic,
         mosaic_marker=args.mosaic_marker,
         mosaic_permutations=min(args.permutations, 100),
+        celltype_subnetworks=args.subnetworks,
+        subnetwork_markers=tuple(args.subnetwork_markers or ()),
+        subnetwork_permutations=args.subnetwork_permutations,
+        subnetwork_metric_suite=args.subnetwork_metrics,
+        subnetwork_suite_shuffles=args.subnetwork_shuffles,
+        subnetwork_pc_nulls=max(0, args.subnetwork_pc_nulls),
         sweep_n_nodes=_sweep_nodes(args.sweep_nodes)[0],
         sweep_n_nodes_high=_sweep_nodes(args.sweep_nodes)[1],
         sweep_subsamples=args.sweep_subsamples,
@@ -188,6 +219,8 @@ def main(argv: list[str] | None = None) -> int:
         settings.per_age_decoding = False
         settings.shapley_orderings = 20
         settings.shapley_max_features = 10
+        settings.subnetwork_permutations = 200
+        settings.subnetwork_suite_shuffles = 8
 
     try:
         result = run_stats(args.source, dest=args.out, settings=settings)
