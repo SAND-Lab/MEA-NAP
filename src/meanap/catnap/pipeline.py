@@ -1883,7 +1883,8 @@ def _save_catnap_results(
                     log(f"  Warning: could not write the spatiotemporal model "
                         f"comparison ({activity}): {e}")
 
-            rec_rows, node_rows = _network_rows(recordings, results_act, rates)
+            rec_rows, node_rows = _network_rows(recordings, results_act, rates,
+                                                  channels_act)
             act_rows = _activity_rows(recordings, stats_act, rates)
             _, node_stats = twop_stats_frames(recordings, stats_act, channels_act)
             act_node_rows = node_stats.to_dict("records") if not node_stats.empty else []
@@ -1917,13 +1918,19 @@ def _save_catnap_results(
 
 def _network_rows(
     recordings: list[RecordingInfo], all_results: dict[str, dict],
-    rates: dict[str, float],
+    rates: dict[str, float], channels: dict[str, np.ndarray] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """One measure's network metrics as recording-level and node-level rows.
 
     A metric with one value per recording goes in the first table and one with
     a value per node in the second; ``adjMsub`` and the NMF matrices are neither
     and are skipped.
+
+    A node row's ``Channel`` is the cell's id, ``channels[activeChannelIndex]``
+    (see :mod:`meanap.catnap.node_ids`), so it joins to the activity table and
+    to the cell-type calls. Without a channel list it falls back to the
+    1-based position in the full list, which is what the activity table uses
+    in that case too.
     """
     rec_rows: list[dict] = []
     node_rows: list[dict] = []
@@ -1948,8 +1955,13 @@ def _network_rows(
             rec_rows.append(rec_row)
             if node_metrics:
                 num_nodes = len(next(iter(node_metrics.values())))
+                active = np.asarray(metrics.get("activeChannelIndex",
+                                                np.arange(num_nodes)), dtype=int)
+                rec_channels = (channels or {}).get(rec.filename)
+                ids = (np.asarray(rec_channels)[active] if rec_channels is not None
+                       else active + 1)
                 for ch in range(num_nodes):
-                    node_row = dict(base, Channel=ch + 1)
+                    node_row = dict(base, Channel=int(ids[ch]))
                     for k, arr in node_metrics.items():
                         if len(arr) == num_nodes:
                             node_row[k] = arr[ch]

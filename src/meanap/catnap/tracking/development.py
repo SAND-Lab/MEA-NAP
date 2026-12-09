@@ -52,6 +52,7 @@ from typing import Callable, Iterable
 import numpy as np
 import pandas as pd
 
+from meanap.catnap.node_ids import read_network_nodes
 from meanap.catnap.tracking.chains import DATE_RE, DIV_RE
 
 #: Written into the ``CellTracking`` folder.
@@ -304,7 +305,8 @@ def build_for_run(
         log(f"Tracked cell metrics: no {ACTIVITY_CSV} in {run}; skipped.")
         return pd.DataFrame()
     activity = pd.read_csv(run / ACTIVITY_CSV)
-    network = pd.read_csv(run / NETWORK_CSV) if (run / NETWORK_CSV).is_file() else None
+    # Real cell ids, not the row counter CAT-NAP wrote before 1.36.1.
+    network = read_network_nodes(run)
     payloads = (json.loads(p.read_text()) for p in sorted((root / "payload").glob("*.json")))
     report = BuildReport()
     df = tracked_cell_metrics(payloads, activity, network,
