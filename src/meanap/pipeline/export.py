@@ -266,10 +266,11 @@ def export_jobs(ctx, dest: Path, *, fmt: str = "png") -> list[ExportJob]:
                         lambda n=name, l=lag, b=base, v=variant, d=net_dir:
                             R.render_figure(ctx, n, l, b, d, fmt=fmt, variant=v))
             # Not the 4A figures redrawn per cell type: dozens a recording,
-            # each needing its network's metrics computed. The viewer draws
-            # those when asked.
+            # each needing its network's metrics computed. Nor the per-metric
+            # overlays, eight a marker. The viewer draws those when asked.
             subnetworks = [s for s in R.available_subnetwork_figures(ctx, name, lag)
-                           if not s.name.startswith(R.CELLTYPE_FIGURE_PREFIX)]
+                           if not s.name.startswith((R.CELLTYPE_FIGURE_PREFIX,
+                                                     R.OVERLAY_FIGURE_PREFIX))]
             for spec in subnetworks:
                 add(SUBNETWORKS, spec.label, name, f"{name} {lag}ms {spec.name}",
                     lambda n=name, l=lag, s=spec.name, d=lag_dir / "cellTypeSubnetworks":

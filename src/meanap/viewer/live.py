@@ -57,7 +57,8 @@ def live_figure(service, kind: str, recording: str | None = None, name: str | No
     :func:`meanap.viewer.controls.parse_overrides` returns. *variant* is the
     scale (``"plain"``, ``"scaled"``, ``"combined"``) of a network figure
     (``"plain"`` if None) or of an activity raster or heatmap (both panels, as
-    saved, if None). A plotter that does
+    saved, if None), or ``"shared"`` for a cell-type network map on the scales
+    its marker's two type networks share. A plotter that does
     not go through the shared ``savefig`` cannot be intercepted; its file is
     written under *keep_dir* and returned as ``image`` instead.
     """
@@ -90,7 +91,8 @@ def live_figure(service, kind: str, recording: str | None = None, name: str | No
                 path = render.render_stim_figure(ctx, recording, name, out_dir)
             elif kind == "subnetwork":
                 path = render.render_subnetwork_figure(
-                    ctx, recording, int(lag), name, out_dir)
+                    ctx, recording, int(lag), name, out_dir,
+                    shared=variant == "shared")
             elif kind == "stim_check":
                 path = render.render_stim_check_figure(ctx, recording, name, out_dir)
             elif kind == "comparison":

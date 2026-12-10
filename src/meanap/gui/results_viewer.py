@@ -1054,6 +1054,12 @@ class ResultsViewer(QWidget):
         self.rec_group.setToolTip("Show one group (genotype, condition) only.")
         self.rec_div = QComboBox()
         self.rec_div.setToolTip("Show one age only.")
+        self.rec_types = QComboBox()
+        self.rec_types.setToolTip(
+            "Show only recordings with cell-type figures: any marker, or one. "
+            "A marker counts where the network has enough cells of each state "
+            "to draw its sub-networks.")
+        self.rec_types.currentIndexChanged.connect(lambda _i: self._fill_recordings())
         self.rec_by = QComboBox()
         self.rec_by.setToolTip("List the recordings under a heading per group, per DIV, or both.")
         for key, text in ((None, "No headings"), ("group", "Under group"),
@@ -1082,6 +1088,7 @@ class ResultsViewer(QWidget):
         rec_box.addLayout(rec_title)
         rec_box.addLayout(filter_row)
         rec_box.addLayout(choose_row)
+        rec_box.addWidget(self.rec_types)
         rec_box.addWidget(self.recordings, 1)
         # Long names are shortened in the middle, where they differ least.
         self.recordings.setTextElideMode(Qt.TextElideMode.ElideMiddle)
@@ -1163,8 +1170,18 @@ class ResultsViewer(QWidget):
         self.across_divs = QPushButton("Across DIVs")
         self.across_divs.setObjectName("ghost")
         self.across_divs.setCheckable(True)
-        self.across_divs.toggled.connect(lambda _on: self._draw())
+        self.across_divs.toggled.connect(self._on_across_divs)
         self.across_divs.hide()
+        # The same figure on a marker's + and - networks.
+        self.both_types = QPushButton("+ and − side by side")
+        self.both_types.setObjectName("ghost")
+        self.both_types.setCheckable(True)
+        self.both_types.setToolTip(
+            "Show this figure for the marker's + network and its − network, "
+            "side by side. Network maps are drawn on one node-size and one "
+            "colour scale, so the two can be compared.")
+        self.both_types.toggled.connect(self._on_both_types)
+        self.both_types.hide()
 
         self.variant = QComboBox()
         self.variant.currentIndexChanged.connect(lambda _i: self._draw())
@@ -1212,7 +1229,7 @@ class ResultsViewer(QWidget):
         bar.addWidget(self.about_button)
         bar.addWidget(self.status, 1)
         for widget in (self._variant_label, self.variant, self._split_label, self.split,
-                       self.across_divs, self.style_button, reset, save):
+                       self.both_types, self.across_divs, self.style_button, reset, save):
             bar.addWidget(widget)
         self.readout = _muted(self.HINT)
         # While something is selected its description is the longer text; the
@@ -1367,6 +1384,22 @@ class ResultsViewer(QWidget):
                 combo.addItem(value if combo is self.rec_group else f"DIV {value}", value)
             combo.setVisible(len(values) > 1)
             combo.blockSignals(False)
+        # Cell types: every recording, those with any marker, or with one.
+        # Hidden for a run with no cell-type figures at all.
+        counts: dict[str, int] = {}
+        for r in recs:
+            for marker in r.get("markers") or []:
+                counts[marker] = counts.get(marker, 0) + 1
+        typed = sum(1 for r in recs if r.get("markers"))
+        self.rec_types.blockSignals(True)
+        self.rec_types.clear()
+        self.rec_types.addItem(f"All recordings ({len(recs)})", None)
+        if typed:
+            self.rec_types.addItem(f"With cell types ({typed})", "")
+            for marker in sorted(counts):
+                self.rec_types.addItem(f"With {marker} ({counts[marker]})", marker)
+        self.rec_types.setVisible(bool(typed))
+        self.rec_types.blockSignals(False)
         self.rec_search.blockSignals(True)
         self.rec_search.clear()
         self.rec_search.blockSignals(False)
@@ -1412,6 +1445,7 @@ class ResultsViewer(QWidget):
         self._scope = scope
         self._dismiss_preview()
         self._place_across()
+        self._place_both_types()
         if scope in (TRACKING, PARAMS):
             self.metric_card.close_card()
         if scope == TRACKING:
@@ -1557,8 +1591,12 @@ class ResultsViewer(QWidget):
         recs = self._manifest.get("recordings", [])
         text = self.rec_search.text().strip().lower()
         group, div = self.rec_group.currentData(), self.rec_div.currentData()
+        # None: every recording; "": any marker; otherwise that marker
+        marker = self.rec_types.currentData()
         keep = [i for i, rec in enumerate(recs)
                 if (not text or text in rec["name"].lower())
+                and (marker is None or (marker in (rec.get("markers") or [])
+                                        if marker else bool(rec.get("markers"))))
                 and (group is None or str(rec.get("group") or "") == group)
                 and (div is None or (rec.get("div") is not None
                                      and f"{float(rec['div']):g}" == div))]
@@ -1627,8 +1665,11 @@ class ResultsViewer(QWidget):
             no_spikes = bool(quality) and quality["n_spiking"] == 0
             if no_spikes:
                 detail.insert(0, "⚠ no spikes")
+            markers = rec.get("markers") or []
             item = QListWidgetItem(rec["name"] + ("\n" + " · ".join(map(str, detail))
-                                                  if detail else ""))
+                                                  if detail else "")
+                                   + ("\nCell types: " + ", ".join(markers)
+                                      if markers else ""))
             item.setData(_RECORDING_ROLE, index)
             tips = []
             if quality:
@@ -1664,12 +1705,14 @@ class ResultsViewer(QWidget):
             return False
         index = names.index(name)
         if index not in self._listed():
-            for widget in (self.rec_search, self.rec_group, self.rec_div):
+            filters = (self.rec_search, self.rec_group, self.rec_div, self.rec_types)
+            for widget in filters:
                 widget.blockSignals(True)
             self.rec_search.clear()
             self.rec_group.setCurrentIndex(0)
             self.rec_div.setCurrentIndex(0)
-            for widget in (self.rec_search, self.rec_group, self.rec_div):
+            self.rec_types.setCurrentIndex(0)
+            for widget in filters:
                 widget.blockSignals(False)
         self._fill_recordings(select=index, notify=notify)
         return True
@@ -1985,6 +2028,7 @@ class ResultsViewer(QWidget):
         for widget in (self.split, self._split_label):
             widget.setVisible(len(splits) > 1)
         self._place_across()
+        self._place_both_types()
         self._draw()
 
     @staticmethod
@@ -2072,6 +2116,15 @@ class ResultsViewer(QWidget):
         self._generation += 1
         self._drawing = True
         self._dismiss_preview()
+        pair = self._type_pair(request)
+        if pair is not None:
+            # Both on one scale: a size or a colour is the same value in each.
+            cells = [(title, {**request, "name": name, "variant": "shared"},
+                      name == request["name"])
+                     for title, name in pair]
+            self.status.setText("Drawing both networks…")
+            self._pool.start(_DrawMany(self._generation, self._service, cells, self._signals))
+            return
         if self._across():
             recs, index = self._manifest["recordings"], self._recording_index()
             cells = [(" · ".join(t for t in (self._div_text(recs[j]), recs[j]["name"]) if t),
@@ -2082,6 +2135,51 @@ class ResultsViewer(QWidget):
             return
         self.status.setText("Drawing…")
         self._pool.start(_Draw(self._generation, self._service, request, self._signals))
+
+    @staticmethod
+    def _type_twins(name: str) -> list[tuple[str, str]] | None:
+        """``[(heading, figure name)]`` for a cell-type network figure on the
+        marker's + and its - network; ``None`` for any other figure."""
+        from meanap.pipeline.render import CELLTYPE_FIGURE_PREFIX, celltype_network_group
+
+        if not name.startswith(CELLTYPE_FIGURE_PREFIX) or "__" not in name:
+            return None
+        head, figure = name.split("__", 1)
+        if not head.endswith(("_pos", "_neg")):
+            return None
+        names = [f"{head[:-4]}_{word}__{figure}" for word in ("pos", "neg")]
+        return [(celltype_network_group(n), n) for n in names]
+
+    def _type_pair(self, request: dict | None) -> list[tuple[str, str]] | None:
+        """The two figures to draw when "+ and − side by side" is on."""
+        if (self._scope != RECORDING or not self.both_types.isChecked()
+                or not request or request.get("kind") != "subnetwork"):
+            return None
+        return self._type_twins(request.get("name", ""))
+
+    def _place_both_types(self) -> None:
+        """Offer "+ and − side by side" on a cell-type network figure."""
+        item = self.figures.currentItem()
+        chosen = item.data(0, _REQUEST_ROLE) if item is not None else None
+        twins = (self._type_twins(chosen.get("name", ""))
+                 if self._scope == RECORDING and chosen
+                 and chosen.get("kind") == "subnetwork" else None)
+        self.both_types.setVisible(twins is not None)
+
+    def _on_across_divs(self, on: bool) -> None:
+        if on and self.both_types.isChecked():
+            self.both_types.blockSignals(True)
+            self.both_types.setChecked(False)
+            self.both_types.blockSignals(False)
+        self._draw()
+
+    def _on_both_types(self, on: bool) -> None:
+        if on and self.across_divs.isChecked():
+            # One montage at a time: the two types, or the DIVs.
+            self.across_divs.blockSignals(True)
+            self.across_divs.setChecked(False)
+            self.across_divs.blockSignals(False)
+        self._draw()
 
     def _across(self) -> bool:
         """Whether the figure is to be drawn at every DIV of this culture."""

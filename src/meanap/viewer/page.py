@@ -267,6 +267,7 @@ does not have MEA-NAP installed.">Export output folder</button>
 <aside class="left">
   <div id="side-recordings">
     <h2>Recording</h2>
+    <select id="rec-types" class="hidden" title="Show only recordings with cell-type figures: any marker, or one"></select>
     <select id="recording"></select>
     <div id="rec-fs"></div>
     <h2 id="lag-head">Lag</h2>
@@ -647,16 +648,50 @@ function currentRecording() {
   return MANIFEST.recordings.find((r) => r.name === $("recording").value);
 }
 
+/** The cell-type menu above the recording list: every recording, those with
+ *  any marker's figures, or with one marker's. Hidden when no recording has any. */
+function fillRecordingTypes() {
+  const sel = $("rec-types");
+  const recs = MANIFEST.recordings;
+  const counts = {};
+  for (const r of recs) for (const m of (r.markers || [])) counts[m] = (counts[m] || 0) + 1;
+  const typed = recs.filter((r) => (r.markers || []).length).length;
+  sel.innerHTML = "";
+  const add = (value, text) => {
+    const o = document.createElement("option");
+    o.value = value; o.textContent = text;
+    sel.appendChild(o);
+  };
+  add("all", `All recordings (${recs.length})`);
+  if (typed) {
+    add("any", `With cell types (${typed})`);
+    for (const m of Object.keys(counts).sort()) add("m:" + m, `With ${m} (${counts[m]})`);
+  }
+  sel.classList.toggle("hidden", !typed);
+  sel.onchange = fillRecordings;
+}
+
+function recordingHasTypes(r) {
+  const want = $("rec-types").value || "all";
+  const markers = r.markers || [];
+  return want === "all" || (want === "any" ? markers.length > 0
+                                           : markers.includes(want.slice(2)));
+}
+
 function fillRecordings() {
   const sel = $("recording");
+  // Keep the recording on screen if the filter still lists it.
+  const before = sel.value;
   sel.innerHTML = "";
   for (const r of MANIFEST.recordings) {
+    if (!recordingHasTypes(r)) continue;
     const o = document.createElement("option");
     o.value = r.name;
     o.textContent = (r.group ? `${r.name}  (${r.group})` : r.name)
       + (r.signal_quality && r.signal_quality.n_spiking === 0 ? "  ⚠ no spikes" : "");
     sel.appendChild(o);
   }
+  if ([...sel.options].some((o) => o.value === before)) sel.value = before;
   fillLags();
 }
 
@@ -3237,6 +3272,7 @@ function download(fmt) {
   buildControls();
   setupThresholdDrag();
   buildComparisonControls();
+  fillRecordingTypes();
   fillRecordings();
   fillComparisonFamilies();
   fillFamilies();

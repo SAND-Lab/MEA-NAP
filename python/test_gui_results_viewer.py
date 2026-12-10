@@ -1717,6 +1717,60 @@ def _finding_checks(bundle: Path, tmp: Path) -> list[Check]:
                        and viewer.figures.currentItem().data(0, 0x0100)["kind"]
                        in ("network", "activity") and not viewer.preview.isVisible(),
                        f"{viewer.scope} {viewer.figure_title.text()}"))
+
+    # A cell-type network figure has a twin on the marker's other type.
+    twins = viewer._type_twins("7_CellTypeNetwork_PV_neg__2_MEA_NetworkPlot")
+    checks.append(("a type's network figure pairs with the other type's, + first",
+                   twins == [("PV+ network", "7_CellTypeNetwork_PV_pos__2_MEA_NetworkPlot"),
+                             ("PV- network", "7_CellTypeNetwork_PV_neg__2_MEA_NetworkPlot")],
+                   str(twins)))
+    checks.append(("no other figure does, so “side by side” is not offered",
+                   viewer._type_twins("6_Subnetworks_PV") is None
+                   and viewer._type_twins("8_CellTypeOverlay_PV__ND") is None
+                   and not viewer.both_types.isVisibleTo(viewer), ""))
+
+    # Cell types: the menu lists recordings by the markers they have figures for.
+    checks.append(("a run with no cell types offers no cell-type filter",
+                   all(r.get("markers") == [] for r in viewer._manifest["recordings"])
+                   and not viewer.rec_types.isVisibleTo(viewer), ""))
+    import copy
+
+    typed = copy.deepcopy(viewer._manifest)
+    by_name = {r["name"]: r for r in typed["recordings"]}
+    by_name["recA"]["markers"] = ["Mecp2", "PV"]
+    by_name["recB"]["markers"] = ["PV"]
+    typed["recordings"].append(dict(by_name["recB"], name="recC", markers=[]))
+    viewer.load_run(bundle, service=viewer._service, manifest=typed)
+    _settle(viewer)
+    options = [viewer.rec_types.itemText(i) for i in range(viewer.rec_types.count())]
+    checks.append(("each marker is offered with how many recordings have it",
+                   viewer.rec_types.isVisibleTo(viewer) and options == [
+                       "All recordings (3)", "With cell types (2)",
+                       "With Mecp2 (1)", "With PV (2)"], str(options)))
+    texts = {it.text().split("\n")[0]: it.text() for it in listed()
+             if it.data(_RECORDING_ROLE) is not None}
+    checks.append(("a labelled recording lists its markers, an unlabelled one does not",
+                   texts["recA"].endswith("Cell types: Mecp2, PV")
+                   and "Cell types" not in texts["recC"], str(texts)))
+    viewer.rec_types.setCurrentIndex(viewer.rec_types.findData(""))
+    _settle(viewer)
+    checks.append(("“With cell types” lists the recordings with any marker",
+                   names() == ["recA", "recB"] and viewer.rec_count.text() == "2 of 3",
+                   f"{names()} {viewer.rec_count.text()}"))
+    viewer.select_recording("recB")
+    viewer.rec_types.setCurrentIndex(viewer.rec_types.findData("Mecp2"))
+    _settle(viewer)
+    checks.append(("one marker lists its recordings, and moves off a hidden one",
+                   names() == ["recA"] and viewer._recording()["name"] == "recA",
+                   f"{names()} {viewer._recording()['name']}"))
+    viewer.rec_group.setCurrentIndex(viewer.rec_group.findData("KO"))
+    _settle(viewer)
+    checks.append(("it combines with the group filter", names() == [], str(names())))
+    viewer.select_recording("recC")
+    _settle(viewer)
+    checks.append(("opening a hidden recording by name clears the filter",
+                   viewer._recording()["name"] == "recC"
+                   and viewer.rec_types.currentData() is None, ""))
     viewer.close()
     return checks
 
