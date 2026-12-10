@@ -2087,10 +2087,30 @@ def _celltype_network(ctx: RenderContext, recording: str, lag: int, marker: str,
     return cache[key]
 
 
+#: Node metrics a network map sizes or colours its cells by: the ones the two
+#: type networks of a marker share a scale for when drawn side by side.
+_SHARED_SCALE_METRICS = ("ND", "NS", "BC", "PC", "Eloc", "aveControl", "modalControl")
+
+
+def _celltype_shared_bounds(ctx: RenderContext, recording: str, lag: int,
+                            marker: str) -> dict:
+    """``{metric: (min, max)}`` pooled over a marker's + and - networks.
+
+    What the batch's pooled bounds are to the ``scaled`` whole-network figures,
+    for one marker in one recording: with them, a node size or a colour means
+    the same value in both type networks.
+    """
+    from meanap.pipeline.step4 import _batch_metric_bounds
+
+    pooled = {sign: {"lag": _celltype_network(ctx, recording, lag, marker, sign)[1]}
+              for sign in ("+", "-")}
+    return {m: _batch_metric_bounds(pooled, m) for m in _SHARED_SCALE_METRICS}
+
+
 def render_celltype_network_figure(
     ctx: RenderContext, recording: str, lag: int, name: str, out_dir: Path | str, *,
     fmt: str = "png", dpi: int | None = None, overrides: dict | None = None,
-    variant: str = "plain",
+    variant: str = "plain", shared: bool = False,
 ) -> Path:
     """One 4A figure, drawn on one cell type's own network.
 
@@ -2098,6 +2118,11 @@ def render_celltype_network_figure(
     :data:`CELLTYPE_FIGURE_PREFIX`. The network is the type's labelled cells in
     the whole network and the connections among them; its metrics are computed
     on first use (:func:`_celltype_network`).
+
+    *shared* draws a network map on scales pooled over the marker's two type
+    networks (:func:`_celltype_shared_bounds`) instead of this network's own,
+    so the two can be read against each other. A figure that is not a network
+    map has no such scale and is drawn as it is.
     """
     from meanap.catnap.store import load_background
     from meanap.network_plot import NetworkStyle
@@ -2128,6 +2153,9 @@ def render_celltype_network_figure(
     bg_path = _background_path(ctx, recording)
     if bg_path is not None:
         background = load_background(bg_path)
+    bounds = {}
+    if shared and variant_stem(figure, "scaled") is not None:
+        variant, bounds = "scaled", _celltype_shared_bounds(ctx, recording, lag, marker)
     wanted = variant_stem(figure, variant)
     if wanted is None:
         raise ValueError(f"'{figure}' has no '{variant}' version.")
@@ -2135,7 +2163,8 @@ def render_celltype_network_figure(
     with figure_dpi(dpi):
         written = _plot_recording_lag(
             rec, lag, metrics, np.asarray(channels)[idx], params, out_dir,
-            lambda m: None, {}, coords_all=None if coords is None else coords[idx],
+            lambda m: None, bounds,
+            coords_all=None if coords is None else coords[idx],
             cell_types=markers, background=background,
             node_size_scale=NetworkStyle.for_run(params).node_size_scale,
             fmt=fmt, only=wanted, style=style)
@@ -2219,8 +2248,14 @@ def render_subnetwork_figure(
     *,
     fmt: str = "png",
     dpi: int | None = None,
+    shared: bool = False,
 ) -> Path:
-    """Redraw one per-recording cell-type subnetwork figure from the bundle."""
+    """Redraw one per-recording cell-type subnetwork figure from the bundle.
+
+    *shared* puts a cell-type network map on the scales its marker's two type
+    networks share (:func:`render_celltype_network_figure`); the other figures
+    ignore it.
+    """
     from meanap.catnap import subnetwork_plotting as snp
     from meanap.catnap.pipeline import _SUBNET_GRAPH_METRICS, _SUBNET_NODE_METRICS
     from meanap.pipeline.figure_output import figure_dpi
@@ -2242,7 +2277,7 @@ def render_subnetwork_figure(
                                      dpi=dpi)
     if figure.startswith(CELLTYPE_FIGURE_PREFIX):
         return render_celltype_network_figure(ctx, recording, lag, figure, out_dir,
-                                              fmt=fmt, dpi=dpi)
+                                              fmt=fmt, dpi=dpi, shared=shared)
     if figure.startswith(OVERLAY_FIGURE_PREFIX):
         return _render_overlay_figure(ctx, recording, lag, figure, out_dir, fmt=fmt,
                                       dpi=dpi)

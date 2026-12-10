@@ -249,3 +249,18 @@ def test_overlay_and_type_network_figures_sort_under_their_own_headings():
     assert render.celltype_network_group("7_CellTypeNetwork_PV_neg__2_MEA_NetworkPlot") \
         == "PV- network"
     assert render.celltype_network_group("6_Subnetworks_PV") is None
+
+
+def test_side_by_side_type_networks_share_their_scales(monkeypatch):
+    from meanap.pipeline import render
+
+    # A small + network and a larger - one, whose values do not overlap.
+    networks = {"+": {"ND": np.array([2.0, 6.0]), "aveControl": np.array([1.30, 1.41])},
+                "-": {"ND": np.array([11.0, 33.0]), "aveControl": np.array([1.00, 1.20])}}
+    monkeypatch.setattr(render, "_celltype_network",
+                        lambda ctx, rec, lag, marker, sign: (np.arange(2), networks[sign]))
+    bounds = render._celltype_shared_bounds(None, "rec", 1000, "PV")
+    assert bounds["ND"] == (2.0, 33.0)
+    assert bounds["aveControl"] == (1.00, 1.41)
+    # A metric neither network has leaves that scale to the figure.
+    assert bounds["Eloc"] is None

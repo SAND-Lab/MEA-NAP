@@ -1178,7 +1178,8 @@ class ResultsViewer(QWidget):
         self.both_types.setCheckable(True)
         self.both_types.setToolTip(
             "Show this figure for the marker's + network and its − network, "
-            "side by side.")
+            "side by side. Network maps are drawn on one node-size and one "
+            "colour scale, so the two can be compared.")
         self.both_types.toggled.connect(self._on_both_types)
         self.both_types.hide()
 
@@ -2117,7 +2118,9 @@ class ResultsViewer(QWidget):
         self._dismiss_preview()
         pair = self._type_pair(request)
         if pair is not None:
-            cells = [(title, {**request, "name": name}, name == request["name"])
+            # Both on one scale: a size or a colour is the same value in each.
+            cells = [(title, {**request, "name": name, "variant": "shared"},
+                      name == request["name"])
                      for title, name in pair]
             self.status.setText("Drawing both networks…")
             self._pool.start(_DrawMany(self._generation, self._service, cells, self._signals))
