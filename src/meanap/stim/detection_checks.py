@@ -124,6 +124,7 @@ def compute_stim_check_data(raw: np.ndarray, stim_info: list, params: dict, reco
 
 def save_stim_check_data(path: Path | str, data: StimCheckData) -> Path:
     from meanap.pipeline.atomic import atomic_savez
+    from meanap.pipeline.bundle_readme import STIM_CHECKS_README
     from meanap.stim.redraw import _dumps, _ragged
 
     path = Path(path)
@@ -131,6 +132,7 @@ def save_stim_check_data(path: Path | str, data: StimCheckData) -> Path:
     times, offsets = _ragged(data.stim_times)
     atomic_savez(
         path, compressed=True, version=np.array(VERSION),
+        README=np.array(STIM_CHECKS_README),
         meta=_dumps({"recording": data.recording, "duration_s": data.duration_s,
                      "patterns": [list(p) for p in data.patterns],
                      "stim_dur_for_plotting": data.stim_dur_for_plotting,
