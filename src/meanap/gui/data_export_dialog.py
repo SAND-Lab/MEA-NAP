@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (
 
 from meanap.gui.export_dialog import _all_none
 from meanap.pipeline.data_export import (
-    FORMATS, SECTIONS, SPIKES, STIMULATION, DataCatalogue, DataItem,
+    FORMATS, SECTIONS, SINGLE_FILE, SPIKES, STIMULATION, DataCatalogue, DataItem, npz_path,
 )
 
 __all__ = ["DataExportDialog", "export_data_interactively"]
@@ -47,8 +47,8 @@ class DataExportDialog(QDialog):
         layout = QVBoxLayout(self)
         intro = QLabel("Choose the data to write out as plain files for your own analysis. "
                        "Spikes and stimuli are listed by electrode ID, in seconds from the "
-                       "start of each recording. The folder gets a README.md describing "
-                       "every file in it.")
+                       "start of each recording. A folder export gets a README.md describing "
+                       "every file in it; a .npz carries the same as its README entry.")
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
@@ -119,7 +119,7 @@ class DataExportDialog(QDialog):
 
         dest_row = QHBoxLayout()
         dest_row.addWidget(QLabel("<b>Into</b>"))
-        self.dest_label = QLabel(str(self.dest))
+        self.dest_label = QLabel()
         self.dest_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         dest_row.addWidget(self.dest_label, 1)
         change = QPushButton("Change…")
@@ -139,12 +139,13 @@ class DataExportDialog(QDialog):
         self.items.itemChanged.connect(lambda *_: self._update())
         self.items.currentItemChanged.connect(lambda *_: self._describe())
         self.recordings.itemChanged.connect(lambda *_: self._update())
-        self._formats.buttonToggled.connect(lambda *_: self._describe())
+        self._formats.buttonToggled.connect(lambda *_: (self._describe(), self._show_dest()))
         first = next((s.child(0) for s in self._sections.values() if s.childCount()), None)
         if first is not None:
             self.items.setCurrentItem(first)
         self._update()
         self._describe()
+        self._show_dest()
 
     # ── choosing ─────────────────────────────────────────────────────────────
 
@@ -160,7 +161,14 @@ class DataExportDialog(QDialog):
         folder = QFileDialog.getExistingDirectory(self, "Export into", str(self.dest.parent))
         if folder:
             self.dest = Path(folder) / self.dest.name
-            self.dest_label.setText(str(self.dest))
+            self._show_dest()
+
+    def output_path(self) -> Path:
+        """The folder, or for a single-file format the file, the export writes."""
+        return npz_path(self.dest) if self.fmt() in SINGLE_FILE else self.dest
+
+    def _show_dest(self) -> None:
+        self.dest_label.setText(str(self.output_path()))
 
     # ── what was chosen ──────────────────────────────────────────────────────
 
@@ -263,7 +271,9 @@ def export_data_interactively(source: Path | str, parent: QWidget | None = None)
     box = QMessageBox(parent)
     box.setWindowTitle("Data exported")
     box.setIcon(QMessageBox.Icon.Information)
-    box.setText(f"{len(result.files)} files in {result.dest}")
+    single = result.dest.suffix == ".npz"
+    box.setText(f"Written to {result.dest}" if single
+                else f"{len(result.files)} files in {result.dest}")
     if result.skipped:
         box.setInformativeText("Not exported:\n" + "\n".join(
             f"{what}: {why}" for what, why in result.skipped[:10]))
@@ -271,5 +281,5 @@ def export_data_interactively(source: Path | str, parent: QWidget | None = None)
     box.addButton(QMessageBox.StandardButton.Close)
     box.exec()
     if box.clickedButton() is open_button:
-        _open_folder(result.dest)
+        _open_folder(result.dest.parent if single else result.dest)
     return result

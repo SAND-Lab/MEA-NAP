@@ -14,8 +14,9 @@ format nobody has to decode:
 * the results tables, cut to the recordings chosen;
 * connectivity matrices one file per lag, rows and columns labelled.
 
-Each comes as CSV or as a MATLAB ``.mat``, and the export folder gets a
-``README.md`` describing exactly the files it holds. The descriptions shown
+Each comes as CSV or as a MATLAB ``.mat`` in a folder with a ``README.md``
+describing exactly the files it holds, or all of it in a single NumPy
+``.npz`` whose ``README`` entry does the same. The descriptions shown
 in the GUI before exporting are the same strings (:attr:`DataItem.formats`),
 so the page and the folder cannot disagree.
 
@@ -36,12 +37,16 @@ import numpy as np
 
 from meanap.pipeline.bundle_readme import _TABLE_SUFFIXES, _TABLES, _analysed_method, _drops_stim_artifacts
 
-__all__ = ["FORMATS", "DataItem", "DataCatalogue", "DataExportResult", "catalogue",
+__all__ = ["FORMATS", "SINGLE_FILE", "DataItem", "DataCatalogue", "DataExportResult", "catalogue",
            "default_data_dest", "export_data"]
 
 #: ``(format, label)`` the data export can write.
 FORMATS = (("csv", "CSV (spreadsheets, R, Python)"),
-           ("mat", "MATLAB .mat"))
+           ("mat", "MATLAB .mat"),
+           ("npz", "NumPy .npz (one file)"))
+
+#: Formats that write one file rather than a folder of them.
+SINGLE_FILE = frozenset({"npz"})
 
 SPIKES = "Spikes"
 STIMULATION = "Stimulation"
@@ -191,7 +196,13 @@ def catalogue(root: Path | str) -> DataCatalogue:
              "mat": "`spikes/<recording>_spike_times.mat` with `channels` (n x 1 electrode "
                     "IDs), `spikeTimes` (n x 1 cell; `spikeTimes{k}` is electrode "
                     "`channels(k)`, in seconds), `method`, `fs` (Hz) and `duration_s`; for "
-                    f"spike-sorted runs also `unitIds`. Method `{method}` only.{artifacts}"},
+                    f"spike-sorted runs also `unitIds`. Method `{method}` only.{artifacts}",
+             "npz": "`spikes/<recording>/electrode` and `spikes/<recording>/time_s`, one "
+                    "entry per spike (sorted by electrode then time), so electrode 45's spikes "
+                    "are `time_s[electrode == 45]`; for spike-sorted runs also `unit_id`. "
+                    "`spikes/<recording>/channels` lists every electrode, silent ones too, and "
+                    "`fs`, `duration_s` and `method` sit beside them. Method "
+                    f"`{method}` only.{artifacts}"},
             recordings=spikes))
 
     events = tuple(r for r in recordings if _stim_events_path(root, r) is not None)
@@ -207,7 +218,11 @@ def catalogue(root: Path | str) -> DataCatalogue:
                     "first). Electrical stimuli seen fewer than 3 times are left out.",
              "mat": "`stimulation/<recording>_stim_events.mat`, one variable per column: "
                     "`time_s`, `condition` (cell of text), `pattern_id`, and for electrical "
-                    "stimulation `electrodes` (cell of text) and `last_pulse_ms`."},
+                    "stimulation `electrodes` (cell of text) and `last_pulse_ms`.",
+             "npz": "`stim_events/<recording>/<column>`, one array per column of the CSV "
+                    "(`time_s`, `condition` as text, `pattern_id`, and for electrical "
+                    "stimulation `electrodes` and `last_pulse_ms`); "
+                    "`stim_events/<recording>/_columns` gives their order."},
             recordings=events))
 
     pulses = tuple(r for r in recordings if _pulse_source(root, r) is not None)
@@ -219,7 +234,9 @@ def catalogue(root: Path | str) -> DataCatalogue:
                     "`electrode` (ID), `time_s` (seconds).",
              "mat": "`stimulation/<recording>_stim_pulses.mat` with `channels` (n x 1 "
                     "electrode IDs) and `stimTimes` (n x 1 cell; `stimTimes{k}` is the pulses "
-                    "on electrode `channels(k)`, in seconds; empty if it was not stimulated)."},
+                    "on electrode `channels(k)`, in seconds; empty if it was not stimulated).",
+             "npz": "`stim_pulses/<recording>/electrode` and `stim_pulses/<recording>/time_s`, "
+                    "one entry per pulse, in time order."},
             recordings=pulses))
 
     tables = sorted(p.relative_to(root) for p in root.rglob("*.csv")
@@ -236,7 +253,10 @@ def catalogue(root: Path | str) -> DataCatalogue:
                     "recordings (by its `FileName` column).",
              "mat": f"`tables/{rel.stem}.mat`: the same table, one variable per column "
                     "(numbers as vectors, text as cells). Column names that are not valid "
-                    "MATLAB names are changed to ones that are."},
+                    "MATLAB names are changed to ones that are.",
+             "npz": f"`tables/{rel.stem}/<column>`, one array per column (numbers as floats, "
+                    f"text as strings), cut to the chosen recordings; `tables/{rel.stem}/_columns` "
+                    "gives their order."},
             per_recording=False))
     per_rec = {}
     for rel in tables:
@@ -250,7 +270,9 @@ def catalogue(root: Path | str) -> DataCatalogue:
             f"rectable:{suffix}", TABLES, stem.replace("_", " ").capitalize() + " (per recording)",
             desc or "one table per recording",
             {"csv": f"`tables/<recording>{suffix}`, as the run wrote it.",
-             "mat": f"`tables/<recording>_{stem}.mat`, one variable per column."},
+             "mat": f"`tables/<recording>_{stem}.mat`, one variable per column.",
+             "npz": f"`tables/<recording>{suffix[:-4]}/<column>`, one array per column, "
+                    "with `_columns` giving their order."},
             recordings=tuple(dict.fromkeys(recs))))
 
     adj = _which(root, recordings, f"{_MAT_DIR.as_posix()}/{{rec}}_adjM.npz")
@@ -263,6 +285,9 @@ def catalogue(root: Path | str) -> DataCatalogue:
                     "first row and column are electrode IDs.",
              "mat": "`matrices/<recording>_adjM.mat` with `channels` (electrode IDs) and one "
                     "matrix per lag: `adjM_<lag>ms` (thresholded) and `adjM_<lag>ms_raw`. "
+                    "Rows and columns follow `channels`.",
+             "npz": "`adjM/<recording>/channels` (electrode IDs) and one matrix per lag: "
+                    "`adjM/<recording>/<lag>ms` (thresholded) and `adjM/<recording>/<lag>ms_raw`. "
                     "Rows and columns follow `channels`."},
             recordings=adj))
 
@@ -321,7 +346,42 @@ def _read_csv(path: Path) -> tuple[list[str], list[list[str]]]:
         return header, list(reader)
 
 
-def _write_table(header, rows, dest: Path, fmt: str) -> Path:
+class _Npz(dict):
+    """The arrays of a single-file export, keyed by their path in the ``.npz``."""
+
+
+def _columns_to_npz(header: list[str], rows: list[list[str]]) -> dict[str, np.ndarray]:
+    """One array per column: floats where every value is a number, else strings.
+
+    Strings are a fixed-width unicode dtype, never objects, so the file loads
+    without ``allow_pickle``.
+    """
+    out = {"_columns": np.array(header, dtype=str)}
+    for j, name in enumerate(header):
+        values = [r[j] if j < len(r) else "" for r in rows]
+        try:
+            if name in _TEXT_COLUMNS:
+                raise ValueError(name)
+            out[name] = np.array([float(v) if v not in ("", "nan", "NaN") else np.nan
+                                  for v in values], dtype=float)
+        except ValueError:
+            out[name] = np.array(values, dtype=str)
+    return out
+
+
+def _put(sink: _Npz, prefix: str, arrays: dict) -> list[str]:
+    keys = []
+    for name, value in arrays.items():
+        key = f"{prefix}/{name}"
+        sink[key] = np.asarray(value)
+        keys.append(key)
+    return keys
+
+
+def _write_table(header, rows, dest, fmt: str):
+    if fmt == "npz":
+        sink, prefix = dest
+        return _put(sink, prefix, _columns_to_npz(header, rows))
     dest.parent.mkdir(parents=True, exist_ok=True)
     if fmt == "csv":
         with open(dest.with_suffix(".csv"), "w", newline="") as fh:
@@ -351,6 +411,15 @@ def _spike_times(cat: DataCatalogue, rec: str, out: Path, fmt: str) -> list[Path
                     if "duration_s" in d.files else np.nan)
         unit_ids = (np.asarray(d["unit_id"]).astype(str).ravel()
                     if "unit_id" in d.files else None)
+    if fmt == "npz":
+        counts = [len(t) for t in trains]
+        arrays = {"electrode": np.repeat(channels.astype(np.int64), counts),
+                  "time_s": np.concatenate(trains) if trains else np.zeros(0)}
+        if unit_ids is not None:
+            arrays["unit_id"] = np.repeat(unit_ids.astype(str), counts)
+        arrays.update(channels=channels.astype(np.int64), fs=np.float64(fs),
+                      duration_s=np.float64(duration), method=np.str_(method))
+        return _put(out, f"spikes/{rec}", arrays)
     dest = out / "spikes" / f"{rec}_spike_times"
     dest.parent.mkdir(parents=True, exist_ok=True)
     if fmt == "csv":
@@ -372,6 +441,8 @@ def _spike_times(cat: DataCatalogue, rec: str, out: Path, fmt: str) -> list[Path
 
 def _stim_events(cat: DataCatalogue, rec: str, out: Path, fmt: str) -> list[Path]:
     header, rows = _read_csv(_stim_events_path(cat.root, rec))
+    if fmt == "npz":
+        return _write_table(header, rows, (out, f"stim_events/{rec}"), fmt)
     return [_write_table(header, rows, out / "stimulation" / f"{rec}_stim_events", fmt)]
 
 
@@ -381,6 +452,12 @@ def _stim_pulses(cat: DataCatalogue, rec: str, out: Path, fmt: str) -> list[Path
         v, off = np.asarray(d[values], float), np.asarray(d[offsets], int)
         channels = np.asarray(d[ids]).ravel()
     pulses = [np.sort(v[off[i]:off[i + 1]]) for i in range(len(channels))]
+    if fmt == "npz":
+        electrode = np.repeat(channels.astype(np.int64), [len(p) for p in pulses])
+        times = np.concatenate(pulses) if pulses else np.zeros(0)
+        order = np.lexsort((electrode, times))
+        return _put(out, f"stim_pulses/{rec}",
+                    {"electrode": electrode[order], "time_s": times[order]})
     dest = out / "stimulation" / f"{rec}_stim_pulses"
     if fmt == "csv":
         rows = sorted(([int(ch), repr(float(t))] for ch, ts in zip(channels, pulses) for t in ts),
@@ -400,6 +477,9 @@ def _adjacency(cat: DataCatalogue, rec: str, out: Path, fmt: str) -> list[Path]:
             m = re.fullmatch(r"adjM(\d+)mslag(_raw)?", k)
             if m:
                 mats[f"adjM_{m.group(1)}ms{m.group(2) or ''}"] = np.asarray(d[k], float)
+    if fmt == "npz":
+        return _put(out, f"adjM/{rec}", {"channels": channels.astype(np.int64),
+                                         **{k[len("adjM_"):]: v for k, v in mats.items()}})
     dest_dir = out / "matrices"
     dest_dir.mkdir(parents=True, exist_ok=True)
     if fmt == "mat":
@@ -421,6 +501,8 @@ def _run_table(cat: DataCatalogue, rel: Path, recordings: set[str], out: Path,
     col = next((header.index(c) for c in _RECORDING_COLUMNS if c in header), None)
     if col is not None:
         rows = [r for r in rows if col < len(r) and r[col] in recordings]
+    if fmt == "npz":
+        return _write_table(header, rows, (out, f"tables/{rel.stem}"), fmt)
     return [_write_table(header, rows, out / "tables" / rel.stem, fmt)]
 
 
@@ -429,6 +511,8 @@ def _rec_table(cat: DataCatalogue, suffix: str, rec: str, out: Path, fmt: str) -
     if path is None:
         return []
     header, rows = _read_csv(path)
+    if fmt == "npz":
+        return _write_table(header, rows, (out, f"tables/{rec}{suffix[:-4]}"), fmt)
     return [_write_table(header, rows, out / "tables" / f"{rec}{suffix[:-4]}", fmt)]
 
 
@@ -436,15 +520,29 @@ _PER_RECORDING = {"spike_times": _spike_times, "stim_events": _stim_events,
                   "stim_pulses": _stim_pulses, "adjacency": _adjacency}
 
 
+def npz_path(dest: Path | str) -> Path:
+    """Where a single-file export into *dest* goes: ``Run_data`` → ``Run_data.npz``."""
+    dest = Path(dest)
+    return dest if dest.suffix == ".npz" else dest.with_name(f"{dest.name}.npz")
+
+
 def default_data_dest(source: Path | str) -> Path:
-    """``Run.meanap`` or ``Run/`` → ``Run_data`` beside it, stepping past one that exists."""
+    """``Run.meanap`` or ``Run/`` → ``Run_data`` beside it, stepping past one that exists.
+
+    The name serves every format: a folder ``Run_data`` for CSV and MATLAB,
+    ``Run_data.npz`` for NumPy, so it steps past either already being there.
+    """
     source = Path(source)
     base = source.with_name(f"{source.stem if source.is_file() else source.name}_data")
-    if not base.exists():
+
+    def free(p: Path) -> bool:
+        return not p.exists() and not npz_path(p).exists()
+
+    if free(base):
         return base
     for n in range(2, 100):
         candidate = base.with_name(f"{base.name}_{n}")
-        if not candidate.exists():
+        if free(candidate):
             return candidate
     return base.with_name(f"{base.name}_new")
 
@@ -455,6 +553,22 @@ def _readme(cat: DataCatalogue, items: list[DataItem], recordings: list[str], fm
            f"From `{source}`, as {dict(FORMATS)[fmt]}. Times are in seconds from the start "
            "of each recording; electrodes are identified by their electrode ID.", "",
            "Recordings: " + ", ".join(f"`{r}`" for r in recordings), ""]
+    if fmt == "npz":
+        out += ["Every entry is a plain array (text as fixed-width strings), so the file "
+                "loads without `allow_pickle`. Entry names are paths: `<kind>/<recording>/"
+                "<array>`, or `tables/<table>/<column>`. `recordings` lists the recordings.", "",
+                "```python", "import numpy as np", "",
+                'd = np.load("<this file>.npz")',
+                'print(d["README"])                      # this text',
+                'rec = d["recordings"][0]',
+                'e, t = d[f"spikes/{rec}/electrode"], d[f"spikes/{rec}/time_s"]',
+                "spikes_on_45 = t[e == 45]",
+                "",
+                "# a table as a DataFrame",
+                "import pandas as pd",
+                'cols = d["tables/<table>/_columns"]',
+                'df = pd.DataFrame({c: d[f"tables/<table>/{c}"] for c in cols})',
+                "```", ""]
     for section in SECTIONS:
         chosen = [i for i in items if i.section == section]
         if not chosen:
@@ -472,8 +586,10 @@ def export_data(source: Path | str, dest: Path | str, keys: list[str] | set[str]
     """Write the items named by *keys* for *recordings* (``None``: all) into *dest*.
 
     *source* is a bundle or an output folder; *source_label* is what the README
-    calls it (an opened bundle's extracted folder has a temporary name). Files already in *dest* with the
-    same names are replaced; nothing else there is touched.
+    calls it (an opened bundle's extracted folder has a temporary name). Files
+    already in *dest* with the same names are replaced; nothing else there is
+    touched. For ``fmt="npz"`` everything goes into the one file
+    :func:`npz_path` of *dest*, its README as the entry ``README``.
     """
     from meanap.pipeline.bundle import is_bundle, open_bundle
 
@@ -486,8 +602,12 @@ def export_data(source: Path | str, dest: Path | str, keys: list[str] | set[str]
         cat = catalogue(bundle.root if bundle else source)
         recs = [r for r in cat.recordings if recordings is None or r in set(recordings)]
         items = [i for i in cat.items if i.key in set(keys)]
-        result = DataExportResult(dest)
-        dest.mkdir(parents=True, exist_ok=True)
+        single = fmt in SINGLE_FILE
+        result = DataExportResult(npz_path(dest) if single else dest)
+        sink = _Npz() if single else None
+        target = sink if single else dest
+        if not single:
+            dest.mkdir(parents=True, exist_ok=True)
         for item in items:
             for rec in (recs if item.per_recording else [None]):
                 if rec is not None and rec not in item.recordings:
@@ -495,20 +615,36 @@ def export_data(source: Path | str, dest: Path | str, keys: list[str] | set[str]
                 what = f"{item.title}" + (f" · {rec}" if rec else "")
                 try:
                     if item.key in _PER_RECORDING:
-                        files = _PER_RECORDING[item.key](cat, rec, dest, fmt)
+                        files = _PER_RECORDING[item.key](cat, rec, target, fmt)
                     elif item.key.startswith("table:"):
                         files = _run_table(cat, Path(item.key[len("table:"):]), set(recs),
-                                           dest, fmt)
+                                           target, fmt)
                     elif item.key.startswith("rectable:"):
-                        files = _rec_table(cat, item.key[len("rectable:"):], rec, dest, fmt)
+                        files = _rec_table(cat, item.key[len("rectable:"):], rec,
+                                           target, fmt)
                     else:
                         files = []
                 except Exception as e:                      # noqa: BLE001
                     result.skipped.append((what, str(e) or type(e).__name__))
                     log(f"  ! {what}: {e}")
                     continue
+                if single:
+                    log(f"  {what} → {len(files)} array(s)")
+                    continue
                 result.files += files
                 log(f"  {what} → {len(files)} file(s)")
+        if single:
+            if sink:
+                result.dest.parent.mkdir(parents=True, exist_ok=True)
+                sink["README"] = np.str_(_readme(cat, items, recs, fmt,
+                                                 source_label or source.name))
+                sink["recordings"] = np.array(recs, dtype=str)
+                tmp = result.dest.with_name(result.dest.name + ".part")
+                with open(tmp, "wb") as fh:
+                    np.savez_compressed(fh, **sink)
+                tmp.replace(result.dest)
+                result.files.append(result.dest)
+            return result
         if result.files:
             readme = dest / "README.md"
             readme.write_text(_readme(cat, items, recs, fmt, source_label or source.name))
