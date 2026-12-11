@@ -136,6 +136,15 @@ recording, not an electrode ID, and the electrode is `channels[<i>]`. The
 spike and stimulation `.npz` files carry a short `README` entry of their own
 saying the same, for when one is passed around by itself.
 
+**To get the numbers out as plain files**, use **Export data**: on the simple
+view's *View results* page (it works on a run that stopped at any step, which
+the results viewer does not), or the button of that name in the results
+viewer. Choose the data — spike times, stimulus times (trials, or every pulse),
+any results table, the connectivity matrices — the recordings, and CSV or
+MATLAB `.mat`. Spikes come out one row per spike by electrode ID, for the
+method the analysis used; the page describes each file's columns before you
+export, and the folder it writes gets a `README.md` saying the same.
+
 Two of those entries are worth a word. `<rec>_step1checks.npz` (~100 KB) holds
 what the spike-detection check figures *display* — the ±30 ms trace windows,
 one channel's waveforms, the binned frequency curve — rather than the raw

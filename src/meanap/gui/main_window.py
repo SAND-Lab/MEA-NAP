@@ -582,6 +582,7 @@ class MainWindow(QMainWindow):
         results.network_viewer_requested.connect(self._on_results_page_network)
         results.native_viewer_requested.connect(self._on_results_page_native)
         results.stim_preview_requested.connect(self._on_results_page_stim_preview)
+        results.export_data_requested.connect(self._on_results_page_export_data)
         self._views.addWidget(self._simple_view)
 
     # ── Simple and classic views ──────────────────────────────────────────────
@@ -852,6 +853,11 @@ class MainWindow(QMainWindow):
     def _on_results_page_native(self, path: str, query: str = "") -> None:
         if self._open_in_viewer(Path(path), query=query):
             self._simple_view.results_page.note_opened(path, None)
+
+    def _on_results_page_export_data(self, path: str) -> None:
+        from meanap.gui.data_export_dialog import export_data_interactively
+
+        export_data_interactively(Path(path), self)
 
     def _on_results_page_stim_preview(self) -> None:
         panel = self._panel_window("stim_preview", "MEA-Stim · Stimulation preview",

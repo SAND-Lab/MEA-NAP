@@ -190,8 +190,8 @@ def page_section(runs: dict[str, Path], shots: Path | None) -> None:
     check("the drop zone is the results viewer, not a row under it",
           any(l.text() == "Results viewer" for l in page.drop_zone.findChildren(QLabel))
           and "results" not in page.viewer_keys())
-    check("MEA-NAP lists the network and spike viewers under it",
-          page.viewer_keys() == ["network", "spikes"], str(page.viewer_keys()))
+    check("MEA-NAP lists the network viewer, data export and spike viewer under it",
+          page.viewer_keys() == ["network", "export_data", "spikes"], str(page.viewer_keys()))
     hits = [e for e in sv.search_entries() if e.title == "Results viewer"]
     check("searching for the results viewer still finds it, at the drop zone",
           len(hits) == 1 and page.viewer_row("results") is page.drop_zone, str(hits))
@@ -226,7 +226,7 @@ def page_section(runs: dict[str, Path], shots: Path | None) -> None:
 
     w._apply_mode("meastim")
     check("MEA-Stim adds the ΔFR viewer and stimulation preview",
-          page.viewer_keys() == ["fr_diff", "network", "stim_preview", "spikes"],
+          page.viewer_keys() == ["fr_diff", "export_data", "network", "stim_preview", "spikes"],
           str(page.viewer_keys()))
     check("stimulation preview needs no run", page.viewer_enabled("stim_preview"))
     w._data_panel.raw_data.line_edit.setText(str(runs["plain"]))
@@ -244,8 +244,8 @@ def page_section(runs: dict[str, Path], shots: Path | None) -> None:
           fr_sources == [str(runs["bundle"].resolve())], str(fr_sources))
 
     w._apply_mode("catnap")
-    check("CAT-NAP offers networks and cell tracking",
-          page.viewer_keys() == ["network", "tracking"], str(page.viewer_keys()))
+    check("CAT-NAP offers networks, cell tracking and data export",
+          page.viewer_keys() == ["network", "tracking", "export_data"], str(page.viewer_keys()))
     check("cell tracking disabled for a run without it", not page.viewer_enabled("tracking"))
     page.set_source(runs["tracked"])
     check("enabled for a run with it", page.viewer_enabled("tracking"))

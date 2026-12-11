@@ -136,11 +136,14 @@ _TABLES = {
     "StimConsistency_RecordingLevel.csv": "trial-to-trial consistency per recording",
     "StimConsistency_NodeLevel.csv": "trial-to-trial consistency per electrode",
     "signal_quality_summary.csv": "signal-quality summary, one row per recording",
+    "TwoPhotonActivity_RecordingLevel.csv": "calcium activity metrics, one row per recording",
+    "TwoPhotonActivity_NodeLevel.csv": "calcium activity metrics, one row per cell",
 }
 
 #: Descriptions for per-recording tables, matched on the end of the file name.
 _TABLE_SUFFIXES = {
     "_signal_quality.csv": "signal quality, one row per electrode",
+    "_unit_quality.csv": "spike-sorted unit quality, one row per unit",
 }
 
 
@@ -365,7 +368,9 @@ def build_readme(root: Path | str, manifest: dict) -> str:
            "**This `.meanap` file is a zip archive.** Rename it to `.zip`, or open it with "
            "any unzip tool (Python: `zipfile.ZipFile(path).extractall(dest)`; MATLAB: "
            "`unzip(path, dest)`). Every path below is inside it. MEA-NAP opens the file "
-           "as it is, to view or redraw the figures.", "",
+           "as it is, to view or redraw the figures — and its **Export data** (on the View "
+           "results page, or in the results viewer) writes the spike times, stimulus "
+           "times, tables and matrices below as plain CSV or MATLAB files.", "",
            "Times are in seconds from the start of each recording. Electrodes are "
            "identified by the electrode IDs in each file's `channels` array.", ""]
     out += _recordings_section(manifest)

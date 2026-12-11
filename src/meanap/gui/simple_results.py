@@ -34,6 +34,7 @@ from meanap.pipeline.bundle import BUNDLE_SUFFIX
 
 __all__ = [
     "ResultsPage", "Viewer", "has_networks", "has_tracking", "is_results_source",
+    "stopped_before_networks",
     "viewers_for",
 ]
 
@@ -66,6 +67,10 @@ _TRACKING = Viewer("tracking", "Cell tracking",
 _NETWORK = Viewer("network", "Network viewer",
                   "One recording's network, drawn with the node sizes, colours "
                   "and layout you choose, and saved as a figure.")
+_EXPORT_DATA = Viewer("export_data", "Export data",
+                      "Spike times, stimulus times, results tables and connectivity "
+                      "matrices as CSV or MATLAB files, for your own analysis. Works on "
+                      "a run that stopped at any step.")
 _STIM_PREVIEW = Viewer("stim_preview", "Stimulation preview",
                        "Stimulation detection on one raw recording, to try "
                        "detection settings before a run.", needs_run=False)
@@ -75,10 +80,10 @@ def viewers_for(mode: str) -> list[Viewer]:
     """The viewers besides the results viewer that apply to *mode*'s pipeline,
     most used first. The results viewer is the drop zone above them."""
     if mode == "meastim":
-        return [_FR_DIFF, _NETWORK, _STIM_PREVIEW, _SPIKES]
+        return [_FR_DIFF, _EXPORT_DATA, _NETWORK, _STIM_PREVIEW, _SPIKES]
     if mode == "catnap":
-        return [_NETWORK, _TRACKING]
-    return [_NETWORK, _SPIKES]
+        return [_NETWORK, _TRACKING, _EXPORT_DATA]
+    return [_NETWORK, _EXPORT_DATA, _SPIKES]
 
 
 def is_results_source(path: Path) -> bool:
@@ -97,6 +102,25 @@ def has_networks(source: Path) -> bool:
     try:
         with zipfile.ZipFile(source) as zf:
             return any(name.endswith(_NETMET) for name in zf.namelist())
+    except (OSError, zipfile.BadZipFile):
+        return False
+
+
+#: What steps 1 and 2 leave behind: a run holding these but no step-4 metrics
+#: stopped early on purpose, usually for its spike times.
+_EARLY_STEPS = ("1_SpikeDetection/", "2_NeuronalActivity/")
+
+
+def stopped_before_networks(source: Path) -> bool:
+    """Whether a run has step-1/2 output but never reached step 4 — the
+    results viewer cannot open it, but its data can still be exported."""
+    if has_networks(source):
+        return False
+    if source.is_dir():
+        return any((source / d).is_dir() for d in _EARLY_STEPS)
+    try:
+        with zipfile.ZipFile(source) as zf:
+            return any(name.startswith(_EARLY_STEPS) for name in zf.namelist())
     except (OSError, zipfile.BadZipFile):
         return False
 
@@ -188,6 +212,8 @@ class ResultsPage(QWidget):
     #: lands on its cell-tracking page.
     native_viewer_requested = pyqtSignal(str, str)
     stim_preview_requested = pyqtSignal()
+    #: Export the run's data (spike/stim times, tables) as plain files.
+    export_data_requested = pyqtSignal(str)
 
     def __init__(self, mode: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -366,6 +392,18 @@ class ResultsPage(QWidget):
         self.source = source.resolve()
         self.serving.setText("")
         self._refresh_source()
+        if open_viewer and stopped_before_networks(self.source):
+            # The results viewer needs step 4's metrics to open at all, and a
+            # run stopped at step 2 for its spike times is a common thing to be
+            # sent. Say so, and point at what does work, rather than letting
+            # the viewer fail with a dialog.
+            self.serving.setProperty("state", "")
+            self.serving.style().polish(self.serving)
+            self.serving.setText(
+                "This run stopped before the network step, so the results viewer "
+                "cannot open it. Its spike times, stimulus times and tables are under "
+                "<b>Export data</b> below.")
+            return
         if open_viewer:
             self.open_viewer("results")
 
@@ -387,6 +425,8 @@ class ResultsPage(QWidget):
             self.fr_diff_requested.emit(str(self.source))
         elif key == "network":
             self.network_viewer_requested.emit(str(self.source))
+        elif key == "export_data":
+            self.export_data_requested.emit(str(self.source))
 
     def note_opened(self, path: str, url: str | None = None) -> None:
         """The window opened *path*: in the results window, or at *url* in the

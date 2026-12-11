@@ -1023,6 +1023,15 @@ class ResultsViewer(QWidget):
             "beside it, with a report.html to browse them — for someone without MEA-NAP.")
         self.export_button.clicked.connect(self.choose_export)
         self.export_button.hide()
+        # The numbers rather than the pictures: spike and stimulus times,
+        # tables and matrices as CSV or .mat, for someone's own analysis.
+        self.export_data_button = QPushButton("Export data…")
+        self.export_data_button.setObjectName("ghost")
+        self.export_data_button.setToolTip(
+            "Write this run's spike times, stimulus times, tables and matrices as CSV "
+            "or MATLAB files, with a README describing each.")
+        self.export_data_button.clicked.connect(self.choose_data_export)
+        self.export_data_button.hide()
         self.export_cancel = QPushButton("Cancel")
         self.export_cancel.setObjectName("ghost")
         self.export_cancel.clicked.connect(self.cancel_export)
@@ -1038,6 +1047,7 @@ class ResultsViewer(QWidget):
         header.addStretch(1)
         header.addWidget(self.export_status)
         header.addWidget(self.export_cancel)
+        header.addWidget(self.export_data_button)
         header.addWidget(self.export_button)
         header.addWidget(self.run_name)
 
@@ -1366,6 +1376,7 @@ class ResultsViewer(QWidget):
         self.metric_card.set_params(run_params)
         # Only a bundle has figures to draw out; a folder already is one.
         self.export_button.setVisible(bool(self._manifest.get("can_export")))
+        self.export_data_button.setVisible(self._service is not None)
         if self._export_job is None:
             self.export_status.setText("")
         recs = self._manifest["recordings"]
@@ -1484,6 +1495,13 @@ class ResultsViewer(QWidget):
         jobs = sorted(export_jobs(ctx, Path(".")), key=lambda j: order.get(j.section, len(order)))
         return ExportDialog(jobs, list(ctx.recordings),
                             default_export_dest(Path(self._service.source)), self)
+
+    def choose_data_export(self) -> None:
+        """Ask which data to write out as plain files, then write it."""
+        from meanap.gui.data_export_dialog import export_data_interactively
+
+        if self._service is not None:
+            export_data_interactively(Path(self._service.source), self)
 
     def choose_export(self) -> None:
         """Ask which figures, recordings and format, then export them."""
