@@ -114,6 +114,7 @@ A `.meanap` file is a zip whose entries mirror an output folder, so you can
 open it with any zip tool and find plain CSVs inside.
 
 ```
+README.md                                  what is where, written for this run
 manifest.json                              what this run is, and what can be redrawn
 params.json                                every setting the run used
 ExperimentMatFiles/<rec>_adjM.npz          adjacency matrices (ephys)
@@ -124,6 +125,16 @@ ExperimentMatFiles/<rec>_background.npz    mean projection (CAT-NAP, optional)
 2_NeuronalActivity/*.csv, ephys_results.json
 1_SpikeDetection/1A_SpikeDetectedData/     spike times + the check-figure payload
 ```
+
+**`README.md` is the place to start without MEA-NAP**, by hand or with an
+LLM. It is written for the run being packed: its recordings, which spike
+method the analysis used, whether stimulation artifacts were dropped, where
+each recording's `stim_events.csv` is, and recipes for reading spike and
+stimulus times in Python and MATLAB. It spells out the one mistake the spike
+files invite: in `spike_times_<i>_<method>`, `<i>` is a column of the
+recording, not an electrode ID, and the electrode is `channels[<i>]`. The
+spike and stimulation `.npz` files carry a short `README` entry of their own
+saying the same, for when one is passed around by itself.
 
 Two of those entries are worth a word. `<rec>_step1checks.npz` (~100 KB) holds
 what the spike-detection check figures *display* — the ±30 ms trace windows,

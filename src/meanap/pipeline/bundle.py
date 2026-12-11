@@ -24,6 +24,8 @@ turns it back into something the pipeline and the viewer can both read.
 **Layout.** A bundle is a zip whose entries mirror an output folder:
 
 ===================================  =========================================
+``README.md``                        what is where, for someone without MEA-NAP
+                                     (see :mod:`meanap.pipeline.bundle_readme`)
 ``manifest.json``                    format version, mode, recordings, lags,
                                      which figure families are reconstructable
 ``params.json``                      the settings the run used
@@ -488,13 +490,22 @@ def write_bundle(
     dest_resolved = dest.resolve()
     stim_redrawn = _redrawable_stim_members(root)
     packed = 0
+    from meanap.pipeline.bundle_readme import README_NAME, build_readme
+
+    readme = build_readme(root, manifest)
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
+        # First in the archive, so it is the first thing a listing shows. Built
+        # from the folder at packing time, never copied from it: a folder that
+        # came out of an older bundle would otherwise carry a stale one.
+        zf.writestr(README_NAME, readme)
         for path in sorted(_walk_files(root)):
             if not path.is_file():
                 continue
             if path.resolve() == dest_resolved or path.suffix == BUNDLE_SUFFIX:
                 continue
             rel = path.relative_to(root)
+            if rel.as_posix() == README_NAME:
+                continue
             if _is_reconstructable_member(rel, keep) or is_os_metadata(rel):
                 continue
             if rel.as_posix() in stim_redrawn:

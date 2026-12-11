@@ -81,6 +81,7 @@ def save_figure_payload(path: Path, *, stim_info: list, patterns: list,
                         recording: str) -> Path:
     """Store everything :func:`draw_activity_figures` needs for one recording."""
     from meanap.pipeline.atomic import atomic_savez
+    from meanap.pipeline.bundle_readme import STIM_FIGURES_README
 
     n = len(stim_info)
     trains = [spike_times.get(c, {}).get(method, []) for c in range(n)]
@@ -94,6 +95,7 @@ def save_figure_payload(path: Path, *, stim_info: list, patterns: list,
     path.parent.mkdir(parents=True, exist_ok=True)
     return atomic_savez(
         path, compressed=True,
+        README=np.array(STIM_FIGURES_README),
         version=np.array(PAYLOAD_VERSION),
         channel_name=np.array([int(s.channel_name) for s in stim_info]),
         coords=coords,

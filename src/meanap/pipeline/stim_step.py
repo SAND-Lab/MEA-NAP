@@ -884,7 +884,9 @@ def _stim_networks(params: Params, rec: RecordingInfo, info: dict, trains: list[
                   window_s=np.array(window), figure_meta=_dumps(meta))
     if coords is not None:
         arrays["coords"] = np.asarray(coords, float)
-    atomic_savez(mat_dir / f"{rec.filename}_stimNetwork.npz", **arrays)
+    from meanap.pipeline.bundle_readme import STIM_NETWORK_README
+    atomic_savez(mat_dir / f"{rec.filename}_stimNetwork.npz",
+                 README=np.array(STIM_NETWORK_README), **arrays)
     try:
         draw_network_figures(arrays, fig_dir)
     except Exception as e:   # plotting must never sink the numeric results

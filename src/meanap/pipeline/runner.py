@@ -1139,8 +1139,13 @@ def _run_step1_spike_detection(
                 max_workers=params.spike_detection_channel_workers,
                 progress=_channel_progress(progress, rec.filename),
             )
+        notes = None
         if params.stimulation_mode and params.stim_drop_artifact_spikes:
+            detected = result
             result = _drop_stim_artifacts(params, rec, dat, channels, fs, result, log)
+            if result is not detected:
+                from meanap.pipeline.bundle_readme import STIM_ARTIFACT_NOTE
+                notes = STIM_ARTIFACT_NOTE
         log.detail_lines(_describe_spikes(result, dat.shape[0] / fs))
         for warning in _absolute_threshold_warnings(result, abs_thresholds_uv, params,
                                                     dat.shape[0] / fs):
@@ -1149,7 +1154,7 @@ def _run_step1_spike_detection(
         out_path = spike_dir / f"{rec.filename}_spikes.npz"
         save_spike_times_npz(
             out_path, result.spike_times, channels, fs,
-            duration_s=dat.shape[0] / fs, electrodes=electrodes,
+            duration_s=dat.shape[0] / fs, electrodes=electrodes, notes=notes,
         )
         log(f"  [{rec.filename}] saved → {out_path.relative_to(output_root)}")
 

@@ -457,6 +457,7 @@ def save_spike_times_npz(
     bursts: dict[str, np.ndarray] | None = None,
     units: dict[str, np.ndarray] | None = None,
     electrodes: dict[str, np.ndarray] | None = None,
+    notes: str | None = None,
 ) -> None:
     """Save spike detection results to a ``.npz`` file.
 
@@ -468,6 +469,10 @@ def save_spike_times_npz(
     ``spike_times_{ch}_{method}`` — spike times in seconds for each channel/method
     ``waveforms_{ch}_{method}`` — the spikes themselves, when given
     ``threshold_{ch}_{method}`` — the value each method detected at, when given
+    ``README`` — what the keys mean, as text, with *notes* appended. For whoever
+    opens the file without this code: ``{ch}`` is a column index, not an
+    electrode ID, which is the mistake the file invites. Every reader here
+    looks keys up by name or prefix, so it is invisible to them.
 
     Also saves a text file ``{stem}_params.txt`` alongside if ``params`` given.
 
@@ -507,7 +512,10 @@ def save_spike_times_npz(
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
+    from meanap.pipeline.bundle_readme import SPIKE_FILE_README
+
     arrays: dict[str, Any] = {
+        "README": np.array(SPIKE_FILE_README + (f"\n{notes}" if notes else "")),
         "channels": channels,
         "fs": np.array([fs]),
     }
