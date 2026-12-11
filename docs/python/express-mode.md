@@ -140,10 +140,14 @@ saying the same, for when one is passed around by itself.
 view's *View results* page (it works on a run that stopped at any step, which
 the results viewer does not), or the button of that name in the results
 viewer. Choose the data — spike times, stimulus times (trials, or every pulse),
-any results table, the connectivity matrices — the recordings, and CSV or
-MATLAB `.mat`. Spikes come out one row per spike by electrode ID, for the
-method the analysis used; the page describes each file's columns before you
-export, and the folder it writes gets a `README.md` saying the same.
+any results table, the connectivity matrices — the recordings, and CSV,
+MATLAB `.mat`, or a single NumPy `.npz`. Spikes come out one row per spike by
+electrode ID, for the method the analysis used; the page describes each file's
+columns before you export, and the folder it writes gets a `README.md` saying
+the same. The `.npz` holds everything in one file of plain arrays named like
+paths (`spikes/<rec>/electrode`, `spikes/<rec>/time_s`, `tables/<table>/<column>`),
+loads without `allow_pickle`, and carries that description as its `README`
+entry.
 
 Two of those entries are worth a word. `<rec>_step1checks.npz` (~100 KB) holds
 what the spike-detection check figures *display* — the ±30 ms trace windows,

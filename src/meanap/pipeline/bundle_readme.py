@@ -370,7 +370,8 @@ def build_readme(root: Path | str, manifest: dict) -> str:
            "`unzip(path, dest)`). Every path below is inside it. MEA-NAP opens the file "
            "as it is, to view or redraw the figures — and its **Export data** (on the View "
            "results page, or in the results viewer) writes the spike times, stimulus "
-           "times, tables and matrices below as plain CSV or MATLAB files.", "",
+           "times, tables and matrices below as plain CSV or MATLAB files, or as one "
+           "NumPy `.npz`.", "",
            "Times are in seconds from the start of each recording. Electrodes are "
            "identified by the electrode IDs in each file's `channels` array.", ""]
     out += _recordings_section(manifest)

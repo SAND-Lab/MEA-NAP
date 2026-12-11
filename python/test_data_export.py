@@ -1,5 +1,5 @@
 """Exporting a run's data — spike times, stimulus times, tables, matrices — as
-plain CSV or MATLAB files.
+plain CSV or MATLAB files, or one NumPy ``.npz``.
 
 What has to hold: spikes come out by electrode ID (never the column index the
 spike file keys them by) and for the analysed method only; tables are cut to
@@ -128,6 +128,36 @@ def test_mat_files_load_with_cells_and_text(tmp_path):
     assert t["FR"].ravel().tolist() == list(np.arange(6.0))
 
 
+def test_npz_is_one_file_that_loads_without_pickle(tmp_path):
+    root = _run(tmp_path / "Run")
+    cat = catalogue(root)
+    res = export_data(root, tmp_path / "Run_data", [i.key for i in cat.items], fmt="npz")
+    assert not res.skipped
+    assert res.dest == tmp_path / "Run_data.npz" and res.files == [res.dest]
+    assert not (tmp_path / "Run_data").exists(), "no folder beside the file"
+    with np.load(res.dest) as d:                      # allow_pickle defaults to False
+        everything = {k: d[k] for k in d.files}
+    assert "Spike times" in str(everything["README"])
+    assert everything["recordings"].tolist() == list(RECS)
+    rec = RECS[0]
+    e, t = everything[f"spikes/{rec}/electrode"], everything[f"spikes/{rec}/time_s"]
+    assert t[e == 47].tolist() == [0.5, 1.0] and 9.0 not in t.tolist()
+    assert everything[f"spikes/{rec}/channels"].tolist() == CHANNELS.tolist()
+    assert str(everything[f"spikes/{rec}/method"]) == "bior1p5"
+    assert everything[f"stim_pulses/{rec}/time_s"].tolist() == [0.5, 5.5]
+    assert everything[f"stim_pulses/{rec}/electrode"].tolist() == [12, 12]
+    cond = everything[f"stim_events/{rec}/condition"]
+    assert cond.dtype.kind == "U" and cond.tolist() == ["12", "12"], "labels stay text"
+    assert everything[f"adjM/{RECS[1]}/10ms"][0, 0] == 2.0
+    assert f"adjM/{RECS[1]}/10ms_raw" in everything
+    table = "tables/NeuronalActivity_NodeLevel"
+    cols = everything[f"{table}/_columns"].tolist()
+    df = pd.DataFrame({c: everything[f"{table}/{c}"] for c in cols})
+    assert list(df.columns) == ["FileName", "Channel", "FR"] and len(df) == 6
+    # The next default name steps past the file as it would past a folder.
+    assert default_data_dest(tmp_path / "Run") == tmp_path / "Run_data_2"
+
+
 def test_a_step2_bundle_exports_without_step4(tmp_path):
     bundle = _bundle(_run(tmp_path / "Run", step4=False))
     cat_keys = {"spike_times", "stim_events", "stim_pulses"}
@@ -150,6 +180,11 @@ def test_dialog_defaults_to_spikes_and_stimulation(tmp_path):
     assert set(dialog.chosen_keys()) == {"spike_times", "stim_events", "stim_pulses"}
     assert dialog.chosen_recordings() == list(RECS)
     assert "electrode" in dialog.description.text()
+    assert dialog.output_path() == tmp_path / "out"
+    next(b for b in dialog._formats.buttons() if b.property("fmt") == "npz").setChecked(True)
+    assert dialog.output_path() == tmp_path / "out.npz"
+    assert dialog.dest_label.text().endswith("out.npz")
+    assert "spikes/<recording>/time_s" in dialog.description.text()
     dialog._set_recordings(False)
     assert not dialog.export_button.isEnabled()
     app.processEvents()
