@@ -1,6 +1,6 @@
 """MEA-Sim's window: simulate a culture, then see what each metric makes of it.
 
-Four tabs, in the order a demonstration runs:
+The tabs, in the order a demonstration runs:
 
 1. **Explore** — one simulated culture: its raster, the planted graph, and
    the network each edge method recovers, with the metrics side by side.
@@ -10,6 +10,10 @@ Four tabs, in the order a demonstration runs:
    properties at once, as a metric × dial table of how far each moved.
 4. **Pair tests** — Cutts & Eglen's necessary properties (N1–N6) on
    pairwise correlation measures.
+5. **Match my data** — fit the dials to one recording.
+6. **Array size** — fit several recordings from a small array, simulate
+   cultures like them on a ~60-electrode grid, lay the small array over them,
+   and say which network metrics the small array can measure.
 
 The culture on the left is shared: it is what Explore simulates and the
 starting point every line search holds fixed. Long runs happen on a worker
@@ -87,6 +91,16 @@ _INTRO = {
         "with a known answer. Spikes cannot show <i>where</i> the connections are, so the "
         "graph shape, density and inhibition stay as set on the left. The recording is read "
         "on this computer only."),
+    "arraysize": (
+        "<b>Array size.</b> Which network metrics can a small array (say 16 electrodes) "
+        "measure, for cultures like yours? Add step-1 spike files from your small-array "
+        "recordings. Each is fitted as in <i>Match my data</i>; cultures like it are simulated "
+        "on an 8 × 8 grid (64 electrodes, standing in for a ~60-electrode array), and your "
+        "array is laid on each at several non-overlapping places. A metric is <i>suitable</i> "
+        "when two placements on the same culture rank the cultures alike — then it measures "
+        "the culture, not where the electrodes happened to sit. Spikes cannot show the wiring, "
+        "so each culture draws one and the ones closest to your recordings' density and STTC "
+        "are kept. Recordings are read on this computer only."),
     "pairs": (
         "<b>Cutts &amp; Eglen (2014), <i>J Neurosci</i> 34:14288.</b> Before comparing "
         "correlations across recordings, a pairwise measure must be symmetric (N1), robust "
@@ -174,7 +188,9 @@ once and gives how far each setting moved each metric, in replicate standard dev
 Replicates differ only in random draws, so real cultures vary more: a red cell is a possible
 confound, not an effect size. <b>Pair tests</b> run Cutts &amp; Eglen's necessary properties
 for a pairwise correlation measure. <b>Match my data</b> fits the settings to a recording so
-the rest runs in its regime.</p>""",
+the rest runs in its regime. <b>Array size</b> fits several small-array recordings, simulates
+cultures like them on a larger grid and says which metrics the small array can measure
+(see the docs page <i>Small arrays</i>).</p>""",
     """<h3>What the model leaves out</h3>
 <ul>
 <li>It is a statistical model, not a biophysical one: no membranes, synapse dynamics or
@@ -581,6 +597,7 @@ class SimWindow(QMainWindow):
         self.score_data: pd.DataFrame | None = None
         self.pair_results = None
         self.explored = None
+        self.array_result = None
 
         split = QSplitter(Qt.Orientation.Horizontal)
         self.form = _SpecForm()
@@ -596,6 +613,7 @@ class SimWindow(QMainWindow):
         self.tabs.addTab(self._score_tab(), "3 · Scorecard")
         self.tabs.addTab(self._pairs_tab(), "4 · Pair tests (Cutts && Eglen)")
         self.tabs.addTab(self._match_tab(), "5 · Match my data")
+        self.tabs.addTab(self._array_tab(), "6 · Array size")
         self.tabs.addTab(self._about_tab(), "ⓘ About")
         split.addWidget(self.tabs)
         split.setStretchFactor(1, 1)
@@ -603,7 +621,8 @@ class SimWindow(QMainWindow):
         self.form.view.currentIndexChanged.connect(self._rescore)
         self.statusBar().showMessage(
             "Nothing here changes a recording. Match my data reads a spike file on this "
-            "computer; every other tab runs on simulated data only.")
+            "computer; Array size reads the spike files you add; every other tab runs on "
+            "simulated data only.")
 
     def _rescore(self) -> None:
         """A change of view changes which dials are signal: re-judge what has run."""
@@ -1106,6 +1125,288 @@ class SimWindow(QMainWindow):
         rows += [{"statistic": f"fitted {k}", "recording": np.nan, "simulation": v}
                  for k, v in self.fit.spec.to_dict().items() if isinstance(v, (int, float))]
         return pd.DataFrame(rows)
+
+    # ── 6 · array size ──
+
+    def _array_tab(self) -> QWidget:
+        from PyQt6.QtWidgets import QListWidget
+
+        from meanap.sim.array_size import ARRAY_PRESETS, ArraySizeSettings
+
+        d = ArraySizeSettings()
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.addWidget(_intro("arraysize"))
+        top = QHBoxLayout()
+        files = QGroupBox("Recordings")
+        fl = QHBoxLayout(files)
+        self.a_files = QListWidget()
+        self.a_files.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.a_files.setMaximumHeight(130)
+        fl.addWidget(self.a_files, 1)
+        btns = QVBoxLayout()
+        for text, fn in (("Add files…", self._array_pick_files), ("Add folder…", self._array_pick_folder),
+                         ("Remove", self._array_remove), ("Clear", self._array_clear)):
+            b = QPushButton(text)
+            b.clicked.connect(fn)
+            btns.addWidget(b)
+        btns.addStretch(1)
+        fl.addLayout(btns)
+        top.addWidget(files, 3)
+        opts = QGroupBox("Array and analysis")
+        form = QFormLayout(opts)
+        self.a_preset = QComboBox()
+        self.a_preset.addItems(list(ARRAY_PRESETS) + ["Custom"])
+        self.a_preset.currentTextChanged.connect(self._array_preset_changed)
+        self.a_rows, self.a_cols, self.a_stride = QSpinBox(), QSpinBox(), QSpinBox()
+        for sb, lo, hi in ((self.a_rows, 2, 8), (self.a_cols, 2, 8), (self.a_stride, 1, 3)):
+            sb.setRange(lo, hi)
+            sb.valueChanged.connect(self._array_shape_changed)
+        shape = QHBoxLayout()
+        for label, sb in (("rows", self.a_rows), ("cols", self.a_cols), ("every", self.a_stride)):
+            shape.addWidget(QLabel(label))
+            shape.addWidget(sb)
+        shape.addWidget(QLabel("electrode(s)"))
+        shape.addStretch(1)
+        self.a_shape_note = QLabel("")
+        self.a_shape_note.setWordWrap(True)
+        self.a_method = QComboBox()
+        self.a_method.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.a_method.setToolTip("Which detection method's spikes to fit to.")
+        self.a_null = QComboBox()
+        self.a_null.addItem("Circular shift (step 3's default)", "circular")
+        self.a_null.addItem("Interval jitter", "jitter")
+        self.a_null.setToolTip("The edge null your study uses: edges are found with it on every "
+                               "recording and simulated culture.")
+        self.a_keep = QSpinBox()
+        self.a_keep.setRange(2, 20)
+        self.a_keep.setValue(d.keep)
+        self.a_keep.setToolTip("Simulated cultures kept per recording (twice as many are drawn, "
+                               "the closest kept). With few recordings more are kept, so at "
+                               "least 15 cultures are scored.")
+        self.a_full = QCheckBox("Also measure the whole 64-electrode grid")
+        self.a_full.setChecked(d.compare_full)
+        self.a_full.setToolTip("Needed for 'Tracks full array', the shift from the full-array "
+                               "value and the per-node scores. About doubles the run time.")
+        form.addRow("Array", self.a_preset)
+        form.addRow("", shape)
+        form.addRow("", self.a_shape_note)
+        form.addRow("Spikes from", self.a_method)
+        form.addRow("Edge null", self.a_null)
+        form.addRow("Cultures per recording", self.a_keep)
+        form.addRow("", self.a_full)
+        top.addWidget(opts, 2)
+        lay.addLayout(top)
+        self.a_bar = _RunBar("Score metrics for my array")
+        self.a_bar.run.clicked.connect(self.run_array)
+        lay.addWidget(self.a_bar)
+        self.a_notes = QLabel("")
+        self.a_notes.setWordWrap(True)
+        lay.addWidget(self.a_notes)
+        self.a_tables = QTabWidget()
+        self.a_canvas = FigureCanvas()
+        self.a_scroll = QScrollArea()
+        self.a_scroll.setWidget(self.a_canvas)
+        self.a_scroll.setWidgetResizable(True)
+        self.a_tables.addTab(self.a_scroll, "Figure")
+        self.a_table_metrics, self.a_table_nodes, self.a_table_recs = (
+            QTableWidget(), QTableWidget(), QTableWidget())
+        for t, name in ((self.a_table_metrics, "Metrics"), (self.a_table_nodes, "Per node"),
+                        (self.a_table_recs, "Recordings")):
+            t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            t.verticalHeader().setVisible(False)
+            self.a_tables.addTab(t, name)
+        lay.addWidget(self.a_tables, 1)
+        self._export_menu(self.a_bar, self.a_canvas, self._array_frame)
+        menu = self.a_bar.export.menu()
+        menu.addAction("Per-node scores (CSV)…", lambda: self._save_csv(
+            self.array_result.nodes if self.array_result is not None else None))
+        menu.addAction("Recordings and fits (CSV)…", lambda: self._save_csv(
+            self.array_result.recordings if self.array_result is not None else None))
+        menu.addAction("Every value, every placement (CSV)…", lambda: self._save_csv(
+            self.array_result.values if self.array_result is not None else None))
+        self._array_preset_changed(self.a_preset.currentText())
+        return w
+
+    def _array_layout(self):
+        from meanap.sim.array_size import ArrayLayout
+
+        return ArrayLayout(self.a_rows.value(), self.a_cols.value(), self.a_stride.value())
+
+    def _array_preset_changed(self, name: str) -> None:
+        from meanap.sim.array_size import ARRAY_PRESETS
+
+        lay = ARRAY_PRESETS.get(name)
+        if lay is not None:
+            for sb, v in ((self.a_rows, lay.rows), (self.a_cols, lay.cols),
+                          (self.a_stride, lay.stride)):
+                with _blocked(sb):
+                    sb.setValue(v)
+        self._array_shape_changed(from_preset=True)
+
+    def _array_shape_changed(self, *_, from_preset: bool = False) -> None:
+        from meanap.sim.array_size import ARRAY_PRESETS, placements
+
+        lay = self._array_layout()
+        if not from_preset:
+            match = next((k for k, v in ARRAY_PRESETS.items() if v == lay), "Custom")
+            with _blocked(self.a_preset):
+                self.a_preset.setCurrentText(match)
+        try:
+            n_place = len(placements(lay))
+        except ValueError as e:
+            self.a_shape_note.setText(str(e))
+            self.a_bar.run.setEnabled(False)
+            return
+        ok = n_place >= 2
+        self.a_bar.run.setEnabled(ok)
+        self.a_shape_note.setText(
+            f"{lay.describe()}; fits {n_place} times without overlap."
+            if ok else f"{lay.describe()}: fits only once, so there is no second placement to "
+                       "compare. Choose a smaller array.")
+
+    def add_array_files(self, paths) -> None:
+        from meanap.pipeline.io import load_spike_file
+
+        from pathlib import Path
+
+        from PyQt6.QtWidgets import QListWidgetItem
+
+        have = set(self.array_paths())
+        new = [str(p) for p in paths if str(p) not in have]
+        for p in new:
+            item = QListWidgetItem(Path(p).name)
+            item.setToolTip(p)
+            item.setData(Qt.ItemDataRole.UserRole, p)
+            self.a_files.addItem(item)
+        if new and self.a_method.count() == 0:
+            try:
+                methods = load_spike_file(new[0]).methods
+            except Exception as e:
+                self.a_bar.status.setText(f"Could not read {new[0]}: {e}")
+                return
+            self.a_method.addItems(list(methods))
+            if "bior1p5" in methods:
+                self.a_method.setCurrentText("bior1p5")
+        self.a_bar.status.setText(f"{self.a_files.count()} recording(s).")
+
+    def array_paths(self) -> list[str]:
+        return [self.a_files.item(i).data(Qt.ItemDataRole.UserRole)
+                for i in range(self.a_files.count())]
+
+    def _array_pick_files(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Choose spike files", "",
+            "Spike files (*_spikes.npz *_spikes.mat *.npz *.mat);;All files (*)")
+        if paths:
+            self.add_array_files(paths)
+
+    def _array_pick_folder(self) -> None:
+        from pathlib import Path
+
+        folder = QFileDialog.getExistingDirectory(self, "Folder of spike files")
+        if not folder:
+            return
+        found = sorted(p for p in Path(folder).rglob("*_spikes.*") if p.suffix in (".npz", ".mat"))
+        if not found:
+            self.a_bar.status.setText(f"No …_spikes.npz or …_spikes.mat files under {folder}.")
+            return
+        self.add_array_files(found)
+
+    def _array_remove(self) -> None:
+        for item in self.a_files.selectedItems():
+            self.a_files.takeItem(self.a_files.row(item))
+        if self.a_files.count() == 0:
+            self.a_method.clear()
+
+    def _array_clear(self) -> None:
+        self.a_files.clear()
+        self.a_method.clear()
+
+    def array_settings(self):
+        from meanap.sim.array_size import ArraySizeSettings
+
+        keep = self.a_keep.value()
+        return ArraySizeSettings(
+            layout=self._array_layout(), null=self.a_null.currentData(),
+            lag_ms=self.form.edges().lag_ms, keep=keep, candidates=2 * keep,
+            compare_full=self.a_full.isChecked(), method=self.a_method.currentText() or None,
+            seed=self.form.seed.value())
+
+    def run_array(self) -> None:
+        from meanap.sim.array_size import run_array_size
+
+        paths = self.array_paths()
+        if not paths:
+            self._array_pick_files()
+            paths = self.array_paths()
+            if not paths:
+                return
+        s, base = self.array_settings(), self.form.spec()
+        self._start(self.a_bar, lambda p, c: run_array_size(paths, s, base, progress=p,
+                                                             cancelled=c), self._show_array)
+
+    def _show_array(self, res) -> None:
+        from meanap.sim.array_size import VERDICT_LABELS
+        from meanap.sim.charts import array_size_chart
+
+        self.array_result = res
+        self.a_notes.setText(" ".join(res.notes))
+        if not res.scores.empty:
+            # one readable row per metric; the scroll area takes the rest
+            self.a_canvas.setMinimumHeight(22 * len(res.scores) + 280)
+            self.a_canvas.show_figure(_figure(array_size_chart(res)))
+            self.a_tables.setCurrentIndex(0)
+
+        def fill(table, df, cols):
+            table.clear()
+            table.setColumnCount(len(cols))
+            table.setRowCount(len(df))
+            table.setHorizontalHeaderLabels([c[1] for c in cols])
+            for i, (_, r) in enumerate(df.iterrows()):
+                for j, (key, _, fmt) in enumerate(cols):
+                    v = r.get(key)
+                    if isinstance(v, str):
+                        text = VERDICT_LABELS.get(v, v) if key == "verdict" else v
+                    elif v is None or not np.isfinite(v):
+                        text = "–"
+                    else:
+                        text = fmt.format(v)
+                    item = QTableWidgetItem(text)
+                    if not isinstance(v, str):
+                        item.setTextAlignment(Qt.AlignmentFlag.AlignRight
+                                              | Qt.AlignmentFlag.AlignVCenter)
+                    table.setItem(i, j, item)
+            h = table.horizontalHeader()
+            h.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+            h.setStretchLastSection(True)
+
+        fill(self.a_table_metrics, res.scores, [
+            ("label", "Metric", "{}"), ("verdict", "Verdict", "{}"),
+            ("split_rho", "Split ρ", "{:.2f}"), ("split_rho_low", "90% low", "{:.2f}"),
+            ("split_rho_high", "90% high", "{:.2f}"), ("beyond_density", "Beyond density", "{:.2f}"),
+            ("rho_vs_full", "ρ vs full", "{:.2f}"), ("shift_spreads", "Shift (IQR)", "{:+.1f}"),
+            ("defined", "Defined", "{:.0%}")])
+        fill(self.a_table_nodes, res.nodes, [
+            ("label", "Node metric", "{}"), ("verdict", "Verdict", "{}"),
+            ("node_rho_vs_full", "Rank ρ vs full", "{:.2f}"), ("undefined", "Undefined", "{:.0%}")])
+        rec_cols = [(c, c, "{:.0f}" if c in ("active electrodes", "length (s)", "cultures kept")
+                     else "{:.3g}") for c in res.recordings.columns]
+        rec_cols[0] = (rec_cols[0][0], "Recording", "{}")
+        fill(self.a_table_recs, res.recordings, rec_cols)
+        self.a_tables.setTabEnabled(2, not res.nodes.empty)
+        self.a_bar.export.setEnabled(True)
+
+    def _array_frame(self) -> pd.DataFrame | None:
+        if self.array_result is None:
+            return None
+        sc = self.array_result.scores.copy()
+        if sc.empty:
+            return sc
+        lay = self.array_result.settings.layout
+        sc.insert(0, "array", f"{lay.rows}x{lay.cols} stride {lay.stride}")
+        sc.insert(1, "null", self.array_result.settings.null)
+        return sc
 
     # ── about ──
 

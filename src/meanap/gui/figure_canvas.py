@@ -212,10 +212,12 @@ class FigureCanvas(QWidget):
     def wheelEvent(self, event) -> None:
         figure = self.painter
         if figure is None or not event.angleDelta().y():
+            event.ignore()              # let a scroll area around the canvas scroll
             return
         at = event.position()
         panel = figure.panel_at(at.x(), at.y())
         if panel is None or not any(figure.zoomable(panel[0])):
+            event.ignore()
             return
         factor = WHEEL_STEP ** (event.angleDelta().y() / 120)
         self._move(*panel, lambda axes, x, y: axes.zoom(
