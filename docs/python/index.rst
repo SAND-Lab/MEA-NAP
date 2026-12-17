@@ -124,6 +124,13 @@ results.
       SA-λ, SA-∞ and TA-Δ₁ (Shinn et al. 2023), and the spatiotemporal model
       that tests how much of each graph metric they explain.
 
+   .. grid-item-card:: 🔬 Small arrays (16 electrodes)
+      :link: small-arrays
+      :link-type: doc
+
+      Which network metrics still work on a 16-electrode well, which only
+      within one array size, and which to leave out.
+
    .. grid-item-card:: ⏱️ Run times & memory
       :link: performance
       :link-type: doc
@@ -188,6 +195,7 @@ figure.
    express-mode
    stats-and-ml
    spatiotemporal
+   small-arrays
    remote-data
    performance
    matlab-vs-python
