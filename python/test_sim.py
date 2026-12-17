@@ -1,6 +1,6 @@
 """MEA-Sim: simulator, edge measures, line searches, pair tests, window.
 
-Run: ``uv run python test_sim.py`` (from ``python/``; ~1 min).
+Run: ``uv run python test_sim.py`` (from ``python/``; ~2–3 min).
 
 What it has to show:
 - the simulator plants what it says (density, modules, no edges for "none"),
@@ -26,7 +26,11 @@ What it has to show:
   beyond-burst methods, which in turn recover planted connections better than
   within-burst STTC once there are bursts; burst dials are signal in one view
   and nuisance in the other; cutting bursts out keeps spikes and time right;
-- the window builds headlessly and its Explore and Match tabs run.
+- array size: placements of the small array never overlap; the verdict rule
+  needs a tight interval for "suitable"; on simulated 16-electrode recordings
+  density is suitable, normalised small-worldness is not, and hub roles that
+  need more nodes are not defined (the docs page's findings, end to end);
+- the window builds headlessly and its Explore, Match and Array size tabs run.
 """
 
 from __future__ import annotations
@@ -348,7 +352,77 @@ def fit_checks(tmp) -> None:
     return path
 
 
-def window_checks(spike_file: str | None = None) -> None:
+def array_size_checks(tmp):
+    from meanap.sim.array_size import (
+        ARRAY_PRESETS, SCORED_METRICS, ArrayLayout, ArraySizeSettings, placements,
+        run_array_size, verdict,
+    )
+    from meanap.sim.model import SimSpec
+
+    print("Array size")
+    for name, lay in ARRAY_PRESETS.items():
+        ps = placements(lay)
+        flat = np.concatenate(ps)
+        rows, cols = np.divmod(ps[0], lay.ref_side)
+        check(f"{name}: {len(ps)} placements, none overlapping, the right shape",
+              len(ps) >= 2 and len(flat) == len(set(flat.tolist())) and all(len(q) == lay.n for q in ps)
+              and len(set(rows.tolist())) == lay.rows and len(set(cols.tolist())) == lay.cols
+              and set(np.diff(np.unique(cols)).tolist()) == {lay.stride})
+    check("an array that fits only once has no second placement",
+          len(placements(ArrayLayout(6, 6, 1))) == 1)
+    try:
+        placements(ArrayLayout(4, 4, 3))
+        check("an array larger than the grid is refused", False)
+    except ValueError:
+        check("an array larger than the grid is refused", True)
+    check("reliable with a tight interval: suitable", verdict(0.9, 1, 0.6, 0.8, 0.95) == "suitable")
+    check("reliable but a wide interval: care", verdict(0.9, 1, 0.6, 0.3, 0.97) == "care")
+    check("unreliable but the interval reaches 0.7: care", verdict(0.3, 1, 0.2, 0.0, 0.75) == "care")
+    check("unreliable with a tight interval: not suitable", verdict(0.3, 1, 0.2, 0.1, 0.5) == "unsuitable")
+    check("reliable but unlike the full array: care",
+          verdict(0.9, 1, 0.6, 0.8, 0.95, vs_full=0.1) == "care")
+    check("mostly undefined: n/a", verdict(0.9, 0.5, 0.6) == "n/a")
+    paths = []
+    for i in range(6):
+        rate = float(np.exp(np.random.default_rng(i).uniform(np.log(0.5), np.log(4))))
+        spec = SimSpec(n_nodes=16, duration_s=180, rate_hz=rate, coupling=0.15,
+                       burst_rate_hz=0.08 if i % 2 else 0.0, seed=50 + i)
+        paths.append(os.path.join(tmp, f"SMALL{i}_DIV21_spikes.npz"))
+        _write_sim(paths[-1], spec)
+    seen = []
+    res = run_array_size(paths, ArraySizeSettings(layout=ArrayLayout(4, 4, 2), keep=3,
+                                                  candidates=6),
+                         progress=lambda i, n: seen.append((i, n)))
+    sc = res.scores.set_index("metric")
+    check("every recording fitted, at least 15 cultures scored",
+          len(res.recordings) == 6 and res.values["culture"].nunique() >= 15,
+          f"{len(res.recordings)} recordings, {res.values['culture'].nunique()} cultures")
+    check("progress reaches the end", bool(seen) and seen[-1][0] == seen[-1][1], str(seen[-3:]))
+    check("every metric scored", set(sc.index) == set(SCORED_METRICS),
+          str(set(SCORED_METRICS) - set(sc.index)))
+    check("density is suitable on 16 electrodes", sc.loc["Dens", "verdict"] == "suitable",
+          f"{sc.loc['Dens', 'split_rho']:.2f}")
+    check("ω small-worldness is not", sc.loc["SWw", "verdict"] in ("unsuitable", "care"),
+          f"{sc.loc['SWw', 'verdict']} {sc.loc['SWw', 'split_rho']:.2f}")
+    check("provincial / connector / kinless hubs are not defined",
+          all(sc.loc[k, "verdict"] == "n/a" for k in ("NCpn4", "NCpn5", "NCpn6")))
+    check("the interval brackets the estimate", bool(
+        ((sc.split_rho_low <= sc.split_rho + 1e-9) & (sc.split_rho <= sc.split_rho_high + 0.05))
+        [sc.split_rho_low.notna()].all()))
+    rec = res.recordings
+    rel = (rec["density (kept cultures)"] + 0.02) / (rec["density (recording)"] + 0.02)
+    check("kept cultures' density is close to the recordings'", bool((rel.between(0.6, 1.6)).all()),
+          str(rel.round(2).tolist()))
+    check("per-node scores for every node metric", not res.nodes.empty
+          and res.nodes.verdict.isin(["suitable", "care", "unsuitable", "n/a"]).all())
+    check("node strength keeps its rank among a culture's nodes",
+          res.nodes.set_index("metric").loc["NS", "node_rho_vs_full"] > 0.5)
+    check("curve covers 8 to 32 electrodes",
+          {8, 16, 32} <= set(res.curve["n"].tolist()))
+    return paths, res
+
+
+def window_checks(spike_file: str | None = None, array=None) -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     try:
         from PyQt6.QtWidgets import QApplication
@@ -395,6 +469,31 @@ def window_checks(spike_file: str | None = None) -> None:
         check("Match fits and puts the fitted culture on the left",
               w.fit is not None and w.form.spec().n_nodes == w.fit.spec.n_nodes
               and abs(w.form.spec().coupling - w.fit.spec.coupling) < 0.01)
+    if array is not None:
+        paths, res = array
+        w.add_array_files(paths[:2])
+        w.add_array_files(paths)
+        check("Array size lists each file once, and reads its methods",
+              w.a_files.count() == len(paths) and w.a_method.currentText() == "bior1p5")
+        w.a_preset.setCurrentIndex(1)
+        check("a preset sets the array", (w.a_rows.value(), w.a_stride.value()) == (4, 2)
+              and w.array_settings().layout.stride == 2)
+        w.a_rows.setValue(3)
+        check("changing the shape by hand reads Custom, or the matching preset",
+              w.a_preset.currentText() == "Custom" and w.a_bar.run.isEnabled())
+        w.a_rows.setValue(8)
+        check("an array that fits once cannot be run", not w.a_bar.run.isEnabled())
+        w.a_preset.setCurrentIndex(0)
+        w.a_null.setCurrentIndex(1)
+        check("the null is passed on", w.array_settings().null == "jitter")
+        w._show_array(res)
+        check("Array size shows a figure and fills its tables",
+              w.a_canvas.painter is not None and w.a_table_metrics.rowCount() == len(res.scores)
+              and w.a_table_recs.rowCount() == len(res.recordings)
+              and w.a_table_nodes.rowCount() == len(res.nodes))
+        frame = w._array_frame()
+        check("…and exports the scores", frame is not None and len(frame) == len(res.scores)
+              and {"array", "null", "verdict"} <= set(frame.columns))
     about = w.tabs.widget(w.tabs.count() - 1)
     check("an About tab with the common-input schematic",
           "About" in w.tabs.tabText(w.tabs.count() - 1)
@@ -415,7 +514,8 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory() as tmp:
         path = fit_checks(tmp)
-        window_checks(path)
+        array = array_size_checks(tmp)
+        window_checks(path, array)
     print(f"\nFAILURES: {len(fails)}")
     return 1 if fails else 0
 

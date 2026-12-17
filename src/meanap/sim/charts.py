@@ -19,6 +19,7 @@ from meanap.sim.sweep import DIALS, VERDICT_COLOURS
 
 __all__ = [
     "METHOD_COLOURS", "explore_chart", "sweep_chart", "scorecard_chart", "pairs_chart",
+    "array_size_chart",
     "VERDICTS",
 ]
 
@@ -534,3 +535,103 @@ def common_input_chart() -> Chart:
     return Chart(panels=panels, grid=(2, 3), size=(11.5, 6.0), heights=[1.45, 0.75], note=note,
                  note_size=9.0,
                  gap=(24.0, 18.0))
+
+
+# ── array size ───────────────────────────────────────────────────────────────
+
+#: Array-size verdicts drawn with the scorecard's colours.
+_ARRAY_VERDICT = {"suitable": "robust", "care": "moves", "unsuitable": "follows", "n/a": "n/a"}
+
+
+def _ordered_by_verdict(scores: pd.DataFrame) -> pd.DataFrame:
+    rank = {"suitable": 0, "care": 1, "unsuitable": 2, "n/a": 3}
+    return scores.assign(_r=scores["verdict"].map(rank),
+                         _s=-scores["split_rho"].fillna(-9)).sort_values(["_r", "_s"])
+
+
+def array_size_chart(result) -> Chart:
+    """Left: each metric's verdict at the user's array, and the numbers behind it.
+    Right: split reliability at every network size, the user's marked."""
+    from meanap.sim.array_size import VERDICT_LABELS
+
+    _register_verdict_cmap()
+    sc = _ordered_by_verdict(result.scores)
+    n_rows = len(sc)
+    layout = result.settings.layout
+    # left panel: verdict column, then three plain number columns
+    verdict_vals = np.array([[VERDICTS.index(_ARRAY_VERDICT[v])] for v in sc["verdict"]], float)
+
+    def fmt(v, kind):
+        if not np.isfinite(v):
+            return "–"
+        return f"{v:+.1f}" if kind == "shift" else f"{v:.2f}"
+
+    cols = [("split_rho", "On your array", "rho"), ("beyond_density", "Beyond density", "rho"),
+            ("rho_vs_full", "Tracks full array", "rho"), ("shift_spreads", "Shift from full", "shift")]
+    text0 = [[fmt(r.split_rho, "rho")] for r in sc.itertuples()]
+    tips0 = [[f"{r.label}: {VERDICT_LABELS[r.verdict]}.\nTwo placements of the array on the same "
+              f"culture agree at ρ = {fmt(r.split_rho, 'rho')} across cultures"
+              + (f" (90% interval {r.split_rho_low:.2f} to {r.split_rho_high:.2f})."
+                 if np.isfinite(r.split_rho_low) else ".")]
+             for r in sc.itertuples()]
+    plain = np.zeros((n_rows, 3))
+    text1 = [[fmt(getattr(r, c), kind) for c, _, kind in cols[1:]] for r in sc.itertuples()]
+    tips1 = [[
+        f"{r.label}: reliability left once density and mean strength are accounted for. "
+        "Low means that on this array it is mostly a stand-in for density.",
+        f"{r.label}: rank agreement between the small array and the full {layout.n_ref}-electrode "
+        "grid on the same culture.",
+        f"{r.label}: how far the small-array value sits from the full-grid value, in "
+        "between-culture spreads (IQR). Large means values from different array sizes cannot "
+        "be compared."] for r in sc.itertuples()]
+    yt = [(i, r.label) for i, r in enumerate(sc.itertuples())]
+    left = Panel(cell=(0, 0), marks=[
+        Cells(verdict_vals, cmap=_VERDICT_CMAP, low=-0.5, high=len(VERDICTS) - 0.5, text=text0,
+              text_colour=[["#ffffff"]] * n_rows, text_size=8.0, text_bold=True, hover=tips0,
+              x=(-0.5, 0.5)),
+        Cells(plain, cmap="Greys", low=0.0, high=10.0, text=text1,
+              text_colour=[["#222222"] * 3] * n_rows, text_size=7.5, hover=tips1, x=(0.5, 3.5)),
+    ], xticks=[(j, lab) for j, (_, lab, _) in enumerate(cols)], yticks=yt, y_down=True, grid="",
+        xtick_rotation=30, tick_size=8.0, zoom=(False, False), xlim=(-0.5, 3.5),
+        ylim=(-0.5, n_rows - 0.5),
+        title=f"At your array ({layout.n} electrodes)", title_size=10)
+    # right panel: split reliability against size
+    cv = result.curve
+    sizes = sorted(cv["n"].unique()) if not cv.empty else []
+    grid_vals = np.full((n_rows, len(sizes)), np.nan)
+    text2 = [["" for _ in sizes] for _ in range(n_rows)]
+    for i, m in enumerate(sc["metric"]):
+        for j, n in enumerate(sizes):
+            r = cv[(cv.metric == m) & (cv.n == n)]
+            if not r.empty and np.isfinite(r.split_rho.iloc[0]):
+                grid_vals[i, j] = r.split_rho.iloc[0]
+                text2[i][j] = f"{r.split_rho.iloc[0]:.2f}"
+    tcol = [["#ffffff" if np.isfinite(v) and v > 0.6 else "#222222" for v in row] for row in grid_vals]
+    marks = [Cells(np.clip(np.nan_to_num(grid_vals, nan=0.0), 0, 1), cmap="Blues", low=0.0, high=1.0,
+                   text=text2, text_colour=tcol, text_size=7.0,
+                   hover=[[f"{lab}: two separate {n}-electrode subsets agree at ρ = {t or '–'}"
+                           for n, t in zip(sizes, row)] for (_, lab), row in zip(yt, text2)])]
+    typical = [n for n in sizes if n == layout.n]
+    for n in typical:
+        j = sizes.index(n)
+        marks += [Rule(j - 0.5, axis="x", colour=rgba("#222222"), width=1.6, z=5),
+                  Rule(j + 0.5, axis="x", colour=rgba("#222222"), width=1.6, z=5)]
+    right = Panel(cell=(0, 1), marks=marks, xticks=[(j, str(n)) for j, n in enumerate(sizes)],
+                  yticks=yt, ylabels=False, y_down=True, grid="", tick_size=8.0,
+                  zoom=(False, False), xlim=(-0.5, len(sizes) - 0.5), ylim=(-0.5, n_rows - 0.5),
+                  xlabel="Electrodes in the network (random subsets)", label_size=8.0,
+                  title="Reliability by network size", title_size=10)
+    legend = Legend([LegendItem(VERDICT_LABELS[k], rgba(VERDICT_COLOURS[_ARRAY_VERDICT[k]]),
+                                kind="box") for k in ("suitable", "care", "unsuitable", "n/a")
+                     if (sc["verdict"] == k).any()], loc="lower center", columns=4)
+    n_cult = result.values["culture"].nunique() if not result.values.empty else 0
+    note = (f"{n_cult} simulated cultures. Reliability: two non-overlapping placements of a {layout.rows}×{layout.cols} array "
+            "on the same simulated culture should rank the cultures alike (Spearman ρ across "
+            f"cultures). Suitable from {0.7:g} with the 90% interval above {0.4:g}; not suitable "
+            f"below {0.4:g}; use with care in between, when the interval is too wide to tell, "
+            "or when almost nothing is left beyond density. 'Not defined': constant "
+            "or undefined on this array. Cultures are fitted to your recordings; spikes cannot "
+            "show the wiring, so each recording seeds cultures with several wirings.")
+    return Chart(panels=[left, right], grid=(1, 2), widths=[1.6, 0.42 * max(len(sizes), 1) + 0.2],
+                 size=(4.2 + 0.55 * len(sizes) + 3.0, 0.27 * n_rows + 2.6), legend=legend,
+                 note=note)

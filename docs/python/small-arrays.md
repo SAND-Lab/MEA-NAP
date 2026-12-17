@@ -296,13 +296,56 @@ For a study on 16-electrode arrays:
    still identify hubs. Do not interpret per-node participation, within-module
    z or betweenness on a single small array.
 
+## Checking your own recordings
+
+The results above are for a broad population of simulated cultures. To ask
+the same question for cultures like yours, use MEA-Sim's **Array size** tab
+(`meanap-sim`, tab 6):
+
+1. **Add your recordings.** Add the step-1 spike files from your
+   small-array recordings (`…_spikes.npz` or `…_spikes.mat`), one by one or
+   a whole folder at a time. Each recording is fitted as in *Match my data*:
+   firing rates and their spread, network bursts, slow shared activity and
+   mean STTC. Its network density under your edge null is measured too.
+2. **Choose your array and edge null.** The array can be a 4 × 4 block, a
+   4 × 4 array with every other electrode (400 µm apart, close to Axion's
+   16-electrode wells), 3 × 4, 3 × 3 or any custom shape. The edge null can be
+   circular shift or jitter.
+3. **Run it.** For each recording, cultures with its activity are simulated
+   on an 8 × 8 grid of 64 electrodes. Spikes cannot show the wiring, so each
+   culture draws one at random, and the cultures whose small-array subsets
+   come closest to your recordings' density and mean STTC are kept. Your
+   array is then laid on each culture at several non-overlapping places
+   (four for each of the preset arrays).
+4. **Read the verdicts.** Each metric gets the same split reliability as
+   above, with a 90% bootstrap interval over cultures:
+
+   | Verdict | Meaning |
+   |---|---|
+   | Suitable | Split reliability is 0.7 or more, and the interval stays above 0.4. |
+   | Use with care | In between, or the interval is too wide to tell. Also used when a metric is reliable but adds little once density is accounted for, or ranks cultures unlike the 64-electrode grid. |
+   | Not suitable | Split reliability is below 0.4, and the interval stays below 0.7. |
+   | Not defined | The metric is undefined or nearly constant on this array. |
+
+   Beside the verdicts, a reliability-by-size panel shows how each metric
+   fares at 8 to 32 electrodes, so you can read off your typical number of
+   active electrodes. Further tabs list per-node scores and how close the
+   kept cultures came to each recording. Every table exports to CSV.
+
+Add at least five recordings that span your study, such as both genotypes
+and several ages. With fewer, the cultures differ mostly in the wiring drawn
+for them rather than in activity. A run with six recordings takes about a
+minute on a 32-core machine. Your recordings are read on your own computer
+and nothing is uploaded.
+
 ## Limits
 
 - **Electrode spacing.** A 16-electrode well is not a quarter of a
   60-electrode array. Axion's 16-electrode wells space electrodes 350 µm
   apart, against 200 µm here, and cover a different area. That matters for
   cultures whose connectivity falls off with distance; this study does not
-  model it.
+  model it. The Array size tab's every-other-electrode layout (400 µm) gives
+  an idea of the effect.
 - **Simulated cultures.** MEA-Sim's networks are simpler than real ones. The
   conclusions are about what node count alone does to each metric, which a
   simulation can isolate and a real dataset cannot. They do not say a metric
