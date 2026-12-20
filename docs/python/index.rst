@@ -124,6 +124,13 @@ results.
       SA-λ, SA-∞ and TA-Δ₁ (Shinn et al. 2023), and the spatiotemporal model
       that tests how much of each graph metric they explain.
 
+   .. grid-item-card:: 🧩 PCA and NMF components
+      :link: pca
+      :link-type: doc
+
+      How many shared activity patterns a recording holds, and where each
+      one sits on the array and when it is active.
+
    .. grid-item-card:: 🔬 Small arrays (16 electrodes)
       :link: small-arrays
       :link-type: doc
@@ -195,6 +202,7 @@ figure.
    express-mode
    stats-and-ml
    spatiotemporal
+   pca
    small-arrays
    remote-data
    performance

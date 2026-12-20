@@ -33,6 +33,7 @@ from meanap.pipeline.io import (
 )
 from meanap.pipeline.modularity import mod_consensus_cluster_iterate
 from meanap.pipeline.nmf import cal_nmf
+from meanap.pipeline.pca import PCA_NON_NODE_KEYS, binned_spike_counts, cal_pca
 from meanap.pipeline.null_models import latmio_und_v2, randmio_und_v2
 from meanap.pipeline.parallel import map_recordings
 from meanap.pipeline.progress import RunProgress
@@ -238,7 +239,7 @@ _NMF_NON_NODE_KEYS = frozenset({
     "nnmf_residuals", "nnmf_var_explained", "randResidualPerComponent",
     "downSampleSpikeMatrix", "nmfFactors", "nmfWeights",
     "nmfFactorsVarThreshold", "nmfWeightsVarThreshold",
-})
+}) | PCA_NON_NODE_KEYS
 
 # Edge-weight bounds for the "scaled to entire data batch" network plots.
 # MATLAB hardcodes ``minMax.EW = [0.1, 1]`` (MEApipeline.m) rather than deriving
@@ -803,7 +804,8 @@ def _step4_compute_one(
                f"{int(spike_counts.sum())} spikes; node floor {min_nodes}, "
                f"activity floor {params.min_activity_level} Hz; "
                f"effective rank {'on' if params.compute_eff_rank else 'off'}, "
-               f"NMF {'on' if params.compute_nmf else 'off'}")
+               f"NMF {'on' if params.compute_nmf else 'off'}, "
+               f"PCA {'on' if params.compute_pca else 'off'}")
 
     # ``None`` means "not asked for" and leaves the field out entirely, as
     # ExtractNetMet.m does for a metric missing from netMetToCal — distinct
@@ -838,6 +840,19 @@ def _step4_compute_one(
     else:
         logs.append(f"  [{rec.filename}] skipping NMF components (switched off)")
 
+    pca_result = {}
+    if params.compute_pca:
+        try:
+            pca_result = cal_pca(
+                spike_times_list, spike_counts, duration_s,
+                params.nmf_downsample_freq, fs, method=params.pca_method,
+                # Its own stream, like NMF's: switching PCA on or off must
+                # not move NMF's fits or the network metrics.
+                rng=make_rng(params.random_seed, "step4-pca", rec.filename),
+            )
+        except Exception as e:
+            logs.append(f"  [{rec.filename}] WARNING: could not compute PCA components: {e}")
+
     st_inputs = None
     if params.compute_spatiotemporal:
         st_inputs = _spatiotemporal_inputs(
@@ -865,6 +880,7 @@ def _step4_compute_one(
         if eff_rank is not None:
             metrics["effRank"] = eff_rank
         metrics.update(nmf_result)
+        metrics.update(pca_result)
         raw_key = f"{key}_raw"
         if st_inputs is not None and raw_key in adj_data:
             try:
@@ -883,6 +899,90 @@ def _step4_compute_one(
         rec_results[f"{lag_ms}mslag"] = metrics
 
     return rec.filename, rec_results, channels_arr, logs
+
+
+#: The two components figures, written once per recording beside its lag
+#: folders (where MATLAB's ``plotNMF.m`` puts ``nNMF``): neither depends on
+#: the lag.
+PCA_FIGURE = "PCA_components"
+NMF_FIGURE = "nNMF"
+
+
+def plot_component_figures(
+    rec: RecordingInfo,
+    metrics: dict,
+    activity: np.ndarray,
+    bin_s: float,
+    active: np.ndarray,
+    params: Params,
+    out_dir: Path,
+    log,
+    *,
+    coords: np.ndarray | None = None,
+    noun: str = "electrode",
+    activity_label: str = "Spikes per bin",
+    fmt: str = "png",
+    only: str | None = None,
+) -> list[Path]:
+    """Draw ``PCA_components`` and ``nNMF`` for one recording; returns the paths written.
+
+    ``activity`` is the ``(n_bins, n_units)`` matrix both methods were fitted
+    to, ``active`` the units they used, ``coords`` every unit's position (or
+    ``None`` to draw loadings as bars). ``metrics`` is any lag's: each figure
+    is drawn only when its method's metrics are there. Shared by the
+    electrophysiology and CAT-NAP pipelines. ``only`` names a single figure.
+    """
+    from meanap.pipeline.plotting_components import (
+        nmf_component_set, pca_component_set, plot_activity_components,
+    )
+    from meanap.pipeline.rng import derive_seed_int
+
+    rec_out_dir = out_dir / "4A_IndividualNetworkAnalysis" / rec.group / rec.filename
+    active = np.asarray(active, dtype=bool)
+    written: list[Path] = []
+
+    def draw(stem: str, build) -> None:
+        if only is not None and only != stem:
+            return
+        try:
+            comp = build()
+            path = rec_out_dir / f"{stem}.{fmt}"
+            if comp is not None and plot_activity_components(
+                    activity, bin_s, comp, path, coords=coords,
+                    title=f"{rec.filename} — {comp.method} components",
+                    noun=noun, activity_label=activity_label):
+                written.append(path)
+        except Exception as e:
+            log(f"  [{rec.filename}] skipped {stem} figure: {e}")
+
+    if "num_pca_components" in metrics:
+        # Inactive units are fitted as NaN columns would be: left out, and
+        # drawn grey on the map.
+        masked = np.where(active[None, :], activity, 0.0)
+        draw(PCA_FIGURE, lambda: pca_component_set(masked, metrics, params.pca_method))
+    if "num_nnmf_components" in metrics:
+        seed = derive_seed_int(params.random_seed, "step4-plots-nmf", rec.filename)
+        draw(NMF_FIGURE, lambda: nmf_component_set(activity, active, metrics, seed))
+    return written
+
+
+def _channel_coords(params: Params, channels_arr: np.ndarray,
+                    coords_all: np.ndarray | None) -> np.ndarray | None:
+    """Every channel's drawing position, in ``channels_arr`` order, or ``None``.
+
+    The stored positions when the run has them (sorted, MaxWell); otherwise
+    looked up in the channel layout by electrode ID, NaN where the layout has
+    no such electrode.
+    """
+    if coords_all is not None:
+        return np.asarray(coords_all, dtype=float)
+    try:
+        layout_ch, layout_xy = get_coords_from_layout(layout_of(params))
+    except ValueError:
+        return None
+    by_id = dict(zip(layout_ch.tolist(), map(tuple, layout_xy)))
+    return np.array([by_id.get(int(c), (np.nan, np.nan))
+                     for c in np.asarray(channels_arr).ravel()], dtype=float)
 
 
 def _unit_ids_for(params: Params, output_root: Path, filename: str) -> np.ndarray | None:
@@ -935,11 +1035,31 @@ def _step4_plot_one(
                             params, adj_data, spike_data)
             raw = {k[: -len("_raw")]: adj_data[k] for k in adj_data.files if k.endswith("_raw")}
 
-    st_diag = None
-    if params.compute_spatiotemporal and raw:
+    first = next(iter(rec_results.values()), {})
+    wants_components = "num_pca_components" in first or "num_nnmf_components" in first
+    loaded = None
+    if (params.compute_spatiotemporal and raw) or wants_components:
         try:
             spike_path = locator.spike_file(rec.filename)
             loaded = _load_recording_spikes(params, rec, spike_path) if spike_path else None
+        except Exception as e:
+            _log(f"  [{rec.filename}] could not reload spikes for plotting: {e}")
+
+    if wants_components and loaded is not None:
+        _, fs, _, duration_s, spike_times_list = loaded
+        activity = binned_spike_counts(
+            spike_times_list, duration_s, params.nmf_downsample_freq, fs)
+        plot_component_figures(
+            rec, first, activity, duration_s / activity.shape[0],
+            np.array([len(t) for t in spike_times_list]) > 1,
+            params, out_dir, _log,
+            coords=_channel_coords(params, channels_arr, coords_all),
+            noun=spatial_node_noun(params, coords_all) or "electrode",
+        )
+
+    st_diag = None
+    if params.compute_spatiotemporal and raw:
+        try:
             if loaded is not None:
                 spike_data, _, _, duration_s, spike_times_list = loaded
                 st_diag = {

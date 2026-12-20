@@ -847,6 +847,9 @@ FEATURE_FAMILIES: dict[str, str] = {
     "TA_global": "activity", "TA_regional": "activity",
     "nComponentsRelNS": "activity", "nnmf_residuals": "activity",
     "nnmf_var_explained": "activity",
+    "num_pca_components": "activity", "pcaComponentsRelNS": "activity",
+    "num_pca_components_var95": "activity", "pcaVarExplainedPC1": "activity",
+    "pcaParticipationRatio": "activity",
 
     # ── Coupling: how much correlation there is, with no reference to how it
     # is arranged. Every one of these rises monotonically with the mean

@@ -3,7 +3,7 @@ key: effRank
 name: Effective rank
 level: recording
 family: network
-related: NMF, aN, FR
+related: NMF, PCA, aN, FR
 ---
 Roughly how many independent activity patterns the recording contains: a measure of the dimensionality of the network's activity.
 

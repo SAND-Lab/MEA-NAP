@@ -214,11 +214,40 @@ class ConnectivityPanel(QWidget):
                     "0 fits every rank, as MATLAB does. Applies to CAT-NAP's "
                     "NMF too.")
 
+        self.compute_pca = QCheckBox()
+        self.compute_pca.setChecked(True)
+        set_tooltip(self.compute_pca,
+                    "Principal component analysis of the binned activity: "
+                    "num_pca_components (components holding more variance "
+                    "than chance gives), pcaComponentsRelNS, "
+                    "num_pca_components_var95, "
+                    "pcaVarExplainedPC1 and pcaParticipationRatio, and the "
+                    "PCA_components figure in each recording's folder, which shows the "
+                    "first three components on the array beside their time "
+                    "courses.\n\n"
+                    "Cheap: about a tenth of a second for a 64-channel "
+                    "10-minute recording, where NMF takes around 30s. Read "
+                    "by CAT-NAP too.")
+
+        self.pca_method = QComboBox()
+        self.pca_method.addItem("Correlation (z-score each channel)", "correlation")
+        self.pca_method.addItem("Covariance (centre only)", "covariance")
+        set_tooltip(self.pca_method,
+                    "What PCA decomposes.\n\n"
+                    "Correlation: every channel is z-scored first, so a "
+                    "component says which channels vary together whatever "
+                    "their firing rates.\n\n"
+                    "Covariance: channels are only centred, so the busiest "
+                    "channels carry most of the variance and dominate the "
+                    "first components.")
+
         form3.addRow("NMF dimensionality", self.compute_nmf)
+        form3.addRow("PCA dimensionality", self.compute_pca)
         form3.addRow("Effective rank", self.compute_eff_rank)
         metrics_advanced = AdvancedSection()
         metrics_advanced.form().addRow("Stop NMF sweep below gain",
                                        self.nmf_plateau_gain)
+        metrics_advanced.form().addRow("PCA on", self.pca_method)
         form3.addRow(metrics_advanced)
 
         # ── Spatial and temporal autocorrelation ─────────────────────────────
@@ -395,8 +424,8 @@ class ConnectivityPanel(QWidget):
                     "electrode still needs at least one edge to stay in the "
                     "network.\n\n"
                     "The same setting is also on the Spike detection tab.")
-        # The two switches are ephys-only; the NMF sweep setting is read by
-        # both pipelines, so it stays live.
+        # The NMF and effective-rank switches are ephys-only; PCA and the NMF
+        # sweep setting are read by both pipelines, so they stay live.
         self.compute_nmf.setEnabled(not catnap)
         self.compute_eff_rank.setEnabled(not catnap)
         self._metrics_box.setTitle(
@@ -404,9 +433,9 @@ class ConnectivityPanel(QWidget):
             else "Network metrics")
         set_tooltip(self._metrics_box,
                     "A CAT-NAP run takes its NMF switch from the CAT-NAP tab "
-                    "and always computes effective rank, so the two switches "
-                    "here are not read. The NMF sweep setting under Advanced "
-                    "is." if catnap else "")
+                    "and always computes effective rank, so those two "
+                    "switches here are not read. PCA, and the settings under "
+                    "Advanced, are." if catnap else "")
 
     def retune_lags_for_mode(self, from_mode: str, to_mode: str) -> tuple[int, ...] | None:
         """Move the lags onto *to_mode*'s defaults, unless they were edited.
@@ -456,6 +485,9 @@ class ConnectivityPanel(QWidget):
         self.compute_nmf.setChecked(params.compute_nmf)
         self.compute_eff_rank.setChecked(params.compute_eff_rank)
         self.nmf_plateau_gain.setValue(params.nmf_plateau_gain)
+        self.compute_pca.setChecked(params.compute_pca)
+        at = self.pca_method.findData(str(params.pca_method).lower())
+        self.pca_method.setCurrentIndex(at if at >= 0 else 0)
         self.compute_spatiotemporal.setChecked(params.compute_spatiotemporal)
         self.ta_bin_ms.setValue(params.ta_bin_ms)
         self.spatiotemporal_null_model.setChecked(params.spatiotemporal_null_model)
@@ -477,6 +509,8 @@ class ConnectivityPanel(QWidget):
         params.compute_nmf = self.compute_nmf.isChecked()
         params.compute_eff_rank = self.compute_eff_rank.isChecked()
         params.nmf_plateau_gain = self.nmf_plateau_gain.value()
+        params.compute_pca = self.compute_pca.isChecked()
+        params.pca_method = self.pca_method.currentData() or "correlation"
         params.compute_spatiotemporal = self.compute_spatiotemporal.isChecked()
         params.ta_bin_ms = self.ta_bin_ms.value()
         params.spatiotemporal_null_model = self.spatiotemporal_null_model.isChecked()

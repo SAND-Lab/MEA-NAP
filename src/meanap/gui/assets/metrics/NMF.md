@@ -4,7 +4,7 @@ name: NMF components
 also: num_nnmf_components, nComponentsRelNS
 level: recording
 family: network
-related: effRank, aN, nMod
+related: PCA, effRank, aN, nMod
 ---
 How many recurring patterns of co-active electrodes are needed to describe the recording, found with non-negative matrix factorisation (NMF).
 
