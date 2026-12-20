@@ -244,6 +244,12 @@ range.
   its temporal-autocorrelation path is an unfinished stub, so there is no
   MATLAB output to compare against. See
   [Spatial and temporal autocorrelation](spatiotemporal.md).
+- **PCA dimensionality exists only in Python.** `num_pca_components`,
+  `pcaVarExplainedPC1`, `pcaParticipationRatio` and the `PCA_components`
+  figure. The `nNMF` figure is drawn differently from `plotNMF.m`: each
+  component's electrode weights on the array beside its time course, from a
+  fit with at most three components. See
+  [PCA and NMF components](pca.md).
 - **Some diagnostic-only plots are not ported**: the null-model-iteration
   convergence plot, and log-scaling on two of the step-2 burst heatmaps
   (cosmetic axis transform, not exercisable on the bundled example data since

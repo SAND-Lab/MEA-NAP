@@ -379,6 +379,28 @@ _PLOT_PATTERNS: list[tuple[re.Pattern, str, str]] = [
         "largely follows rate, so read the degree panel through its "
         "'given rate' ρ: only that part is TA saying something rate does not.",
     ),
+    (
+        re.compile(r"^PCA_components\.png$"),
+        "PCA Components",
+        "Principal component analysis of the recording's binned activity. Top "
+        "left: the share of variance on each component, with the same for "
+        "time-shifted surrogates in grey. Components above the dashed 'chance' "
+        "line, the most a surrogate's largest component holds, are counted "
+        "(num_pca_components). Top right: the activity that "
+        "was decomposed. Below, the first three components: where each sits on "
+        "the array (red and blue are opposite signs: units that rise as the "
+        "others fall) beside its time course. The same for every lag.",
+    ),
+    (
+        re.compile(r"^nNMF\.png$"),
+        "NMF Components",
+        "Non-negative matrix factorisation of the same activity. Top left: "
+        "variance explained against the number of components, with "
+        "num_nnmf_components dashed. Below, a fit with at most three "
+        "components: the units in each and when it is active. NMF components "
+        "change with the number fitted, so these are the best three-component "
+        "account, not three of the components counted.",
+    ),
     # ── Remaining shared step-4A figures ───────────────────────────────────
     (
         re.compile(r"^10_.*Averagecontrollability\.png$"),

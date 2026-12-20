@@ -49,6 +49,7 @@ from meanap.timescale import (
 )
 import meanap.pipeline.network_metrics as nm
 from meanap.pipeline.nmf import cal_nmf
+from meanap.pipeline.pca import cal_pca_from_matrix
 from meanap.catnap.store import (
     BACKGROUND_SUFFIX, RecordingState, load_background, load_recording_state,
     quantize_background, save_background, save_recording_state, sorted_adjm_items,
@@ -992,6 +993,20 @@ def _compute_recording(
         except Exception as e:
             log(f"  [{rec.filename}] warning: could not bin activity for the "
                 f"raster: {e}")
+        if params.compute_pca and state.binned_activity is not None:
+            # On the one-second matrix, not the frames: it is the one slice of
+            # the activity the state keeps, so phase 3, a resumed run and the
+            # viewer can all redraw the components from what the metrics were
+            # computed on. A second is also about what a calcium transient
+            # resolves.
+            try:
+                state.lag_independent.update(cal_pca_from_matrix(
+                    np.asarray(state.binned_activity, dtype=float),
+                    np.asarray(state.spike_counts) > 1,
+                    method=params.pca_method,
+                    rng=make_rng(params.random_seed, "catnap-pca", rec.filename)))
+            except Exception as e:
+                log(f"  [{rec.filename}] WARNING: could not compute PCA components: {e}")
         # Capture the field-of-view backdrop now, while the (large) suite2p data
         # is already loaded. Phase 3 used to re-open the whole folder just for
         # this; doing it here means the raw data is read once per recording,
@@ -1469,10 +1484,25 @@ def _plot_recording(params, rec, state, rec_results, batch_bounds, output_root, 
     demand. The trace figures, which it cannot, are drawn by
     :func:`_plot_traces` regardless.
     """
-    from meanap.pipeline.step4 import _plot_recording_lag
+    from meanap.catnap.rasters import RASTER_BIN_S
+    from meanap.pipeline.step4 import (
+        PCA_FIGURE, _plot_recording_lag, plot_component_figures,
+    )
 
     if params.express_mode:
         return
+
+    first = next(iter(rec_results.values()), {})
+    if "num_pca_components" in first and state.binned_activity is not None:
+        # PCA only: NMF here is fitted to event times at its own bin width,
+        # which the state does not keep.
+        plot_component_figures(
+            rec, first, np.asarray(state.binned_activity, dtype=float), RASTER_BIN_S,
+            np.asarray(state.spike_counts) > 1, params,
+            output_root / "4_NetworkActivity", log,
+            coords=state.coords, noun="cell",
+            activity_label=f"{params.twop_activity} per 1 s bin", only=PCA_FIGURE,
+        )
 
     st_diag = None
     st_fields = _spatiotemporal_task_fields(params, state)

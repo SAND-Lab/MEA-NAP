@@ -239,6 +239,13 @@ class Params:
     # default off) and always computes effective rank.
     compute_nmf: bool = True
     compute_eff_rank: bool = True
+    # Principal component analysis of the same binned activity NMF reads
+    # (``pipeline/pca.py``): num_pca_components / pcaComponentsRelNS /
+    # num_pca_components_var95 / pcaVarExplainedPC1 / pcaParticipationRatio,
+    # and the PCA_components figure. One eigendecomposition plus 20 shuffled
+    # ones, about 0.1 s for a 64-channel 10-minute recording, so it is on by
+    # default. Python only. Read by both pipelines.
+    compute_pca: bool = True
     # Spatial and temporal autocorrelation (Shinn et al. 2023,
     # ``pipeline/spatiotemporal.py``): SA_lambda / SA_inf / TA_global /
     # TA_regional, plus the free-start SA fit (SA_lambda_free / SA_amp /
@@ -289,6 +296,11 @@ class Params:
     # nComponentsRelNS do not depend on it. 0 fits every rank, as MATLAB does.
     # Read by both pipelines.
     nmf_plateau_gain: float = 0.005
+    # What PCA decomposes. "correlation" z-scores every channel first, so a
+    # component describes which channels vary together whatever their firing
+    # rates; "covariance" only centres them, so the busiest channels dominate.
+    # Binned at nmf_downsample_freq, like NMF.
+    pca_method: str = "correlation"
 
     # ── Plotting ─────────────────────────────────────────────────────────────
     fig_ext: list[str] = field(default_factory=lambda: [".png"])

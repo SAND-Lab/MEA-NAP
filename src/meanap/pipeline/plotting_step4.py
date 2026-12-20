@@ -1558,6 +1558,12 @@ NETMET_REC_METRICS = {
     "SA_lambda_free": "spatial autocorrelation length (free start)",
     "SA_amp": "spatial autocorrelation amplitude",
     "SA_inf_free": "spatial autocorrelation floor (free start)",
+    # Python only (pca.py), appended for the same reason.
+    "num_pca_components": "Num PCA components",
+    "pcaComponentsRelNS": "PCA components div network size",
+    "num_pca_components_var95": "Num PCA components for 95 percent variance",
+    "pcaVarExplainedPC1": "Variance explained by PC1",
+    "pcaParticipationRatio": "PCA participation ratio",
 }
 
 #: Node-level network metrics, as ``unitLevelNetMetLabels`` (the last two from
@@ -1636,6 +1642,11 @@ NETMET_REC_DISPLAY_LABELS = {
     "SA_lambda_free": "Spatial Autocorrelation Length, Free Start",
     "SA_amp": "Spatial Autocorrelation Amplitude",
     "SA_inf_free": "Spatial Autocorrelation Floor, Free Start",
+    "num_pca_components": "Num PCA Components",
+    "pcaComponentsRelNS": "PCA Components / NS",
+    "num_pca_components_var95": "PCA Components for 95% Variance",
+    "pcaVarExplainedPC1": "Variance Explained by PC1",
+    "pcaParticipationRatio": "PCA Participation Ratio",
 }
 
 NETMET_NODE_DISPLAY_LABELS = {
@@ -1699,6 +1710,11 @@ NETMET_BOUNDS: dict[str, tuple[float | None, float | None]] = {
     "SA_lambda_free": (0, None),
     "SA_amp": (0, None),
     "SA_inf_free": (-1, 1),
+    "num_pca_components": (0, None),
+    "pcaComponentsRelNS": (0, 1),
+    "num_pca_components_var95": (0, None),
+    "pcaVarExplainedPC1": (0, 1),
+    "pcaParticipationRatio": (1, None),
     # Node level
     "ND": (0, None),
     "MEW": (0, 1),

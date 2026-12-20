@@ -2105,6 +2105,16 @@ of this list did._
    64-channel/600s recording (measured on this environment's CPU),
    independent of lag count since it's computed once per recording, not
    once per lag.
+   **PCA (1.63.0, Python only).** `src/meanap/pipeline/pca.py`:
+   `num_pca_components` (eigenvalues above the 95th percentile of the largest
+   eigenvalue of 20 time-shifted surrogates), `pcaComponentsRelNS`,
+   `num_pca_components_var95`, `pcaVarExplainedPC1`, `pcaParticipationRatio`,
+   on the matrix NMF bins (`Params.compute_pca`, on; `pca_method`). Wired into
+   step 4 and CAT-NAP (one-second bins there). `plotting_components.py` draws
+   `PCA_components` and, for the first time in Python, `nNMF` (`plotNMF.m`'s role, a
+   different layout) in each recording's 4A folder. Not in the results viewer
+   or express mode yet. Docs: `docs/python/pca.md`. Tests:
+   `python/test_pipeline_pca.py`.
    ~~**Spatial/temporal autocorrelation not ported.**~~ **Done (1.15.0), from
    the paper rather than MATLAB.** `SA_lambda`/`SA_inf`/`TA_regional`/
    `TA_global` and the Shinn et al. (2023) spatiotemporal null model are in
